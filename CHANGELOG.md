@@ -1,5 +1,11 @@
 # Versões
 
+## 2.4.0
+
+- Botão Visual, no topo, com cores e fonte em um lugar só.
+- Cores: Gelo e Clássico (verde escuro com amarelo). O tema Ferrugem saiu.
+- Fontes: Mono (JetBrains Mono), Oxanium e Condensada, a primeira do site.
+
 ## 2.3.0
 
 - Dois temas novos no lugar do amarelo com verde: Gelo (grafite com azul) e Ferrugem (preto com vermelho queimado). O botão Tema, no topo, alterna entre eles.

@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const VERSION = '2.3.0';
+  const VERSION = '2.4.0';
   const KEY = 'flea.state.v1', CACHE = 'flea.cache.v2.';
   const PAGE = 60, MIN = 60e3, HOUR = 3600e3, PRICE_EVERY = 5 * MIN, FULL_EVERY = 3 * HOUR;
   const TRADERS = ['prapor', 'therapist', 'skier', 'peacekeeper', 'mechanic', 'ragman', 'jaeger', 'ref'];
@@ -30,7 +30,8 @@
     return m < 60 ? m + ' min' : Math.floor(m / 60) + 'h' + (m % 60 ? String(m % 60).padStart(2, '0') : '');
   }
 
-  const THEMES = { ice: 'Gelo', rust: 'Ferrugem' };
+  const THEMES = { ice: ['Gelo', '#151a20', '#8fd3ff'], gold: ['Clássico', '#22261f', '#e0b862'] };
+  const FONTS = { mono: ['Mono', 'Mono'], oxanium: ['Oxanium', 'Oxanium'], condensed: ['Condensada', 'Barlow'] };
   const PATHS = {
     refresh: 'M20 5v5h-5M4 19v-5h5M19 10a7.5 7.5 0 0 0-13-3M5 14a7.5 7.5 0 0 0 13 3',
     user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 20c1-4 4-5.5 8-5.5s7 1.5 8 5.5',
@@ -56,7 +57,7 @@
   const state = load();
   function load() {
     const s = {
-      v: 2, brief: true, theme: 'ice', tab: 'trades', mode: 'regular', lang: 'en', priceMode: 'low', sort: 'profit', craftView: 'sell', away: 0,
+      v: 2, brief: true, theme: 'ice', font: 'mono', tab: 'trades', mode: 'regular', lang: 'en', priceMode: 'low', sort: 'profit', craftView: 'sell', away: 0,
       kinds: ['gear', 'ammo', 'meds', 'food', 'guns'], where: [],
       onlyProfit: true, bestStation: false, hideQuest: false, hideLow: false, chain: false, onlyStar: false, modes: {},
     };
@@ -79,6 +80,8 @@
     }
     return s;
   }
+  if (!THEMES[state.theme]) state.theme = 'ice';
+  if (!FONTS[state.font]) state.font = 'mono';
   const brief = () => state.brief;
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
@@ -766,8 +769,10 @@ document.body.classList.toggle('brief', brief());
     const lab = (id, ic, txt) => { $(id).innerHTML = icon(ic) + ' ' + txt; };
     lab('refresh', 'refresh', 'Atualizar'); lab('profileBtn', 'user', 'Perfil');
     lab('dense', 'text', brief() ? 'Detalhado' : 'Resumido');
-    lab('theme', 'paint', 'Tema<span class="tname">: ' + THEMES[state.theme] + '</span>');
+    lab('lookBtn', 'paint', 'Visual');
+    for (const b of $('lookMenu').querySelectorAll('button')) b.setAttribute('aria-pressed', b.dataset.theme ? b.dataset.theme === state.theme : b.dataset.font === state.font);
     document.documentElement.dataset.theme = state.theme;
+    document.documentElement.dataset.font = state.font;
     document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--panel').trim();
     // Cada tela mostra só o que ela usa.
     $('profileBtn').hidden = log;
@@ -787,10 +792,17 @@ document.body.classList.toggle('brief', brief());
   function changed() { save(); shown = PAGE; if (!wide.matches) openId = null; rebuild(); }
   function openProfile(on) { $('profile').hidden = !on; $('profileBtn').setAttribute('aria-expanded', on); }
 
-  $('theme').onclick = () => {
-    state.theme = state.theme === 'ice' ? 'rust' : 'ice';
+  $('lookMenu').innerHTML = '<p>Cores</p><div>' + Object.entries(THEMES).map(([k, t]) => '<button data-theme="' + k + '"><i class="sw" style="--a:' + t[1] + ';--b:' + t[2] + '"></i>' + t[0] + '</button>').join('') +
+    '</div><p>Fonte</p><div>' + Object.entries(FONTS).map(([k, f]) => '<button data-font="' + k + '" style="font-family:' + f[1] + ';font-weight:600">' + f[0] + ' 1.234</button>').join('') + '</div>';
+  const openLook = (on) => { $('lookMenu').hidden = !on; $('lookBtn').setAttribute('aria-expanded', on); };
+  $('lookBtn').onclick = () => openLook($('lookMenu').hidden);
+  document.addEventListener('pointerdown', (e) => { if (!$('look').contains(e.target)) openLook(false); });
+  $('lookMenu').onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    // O menu fica aberto para comparar uma opção com a outra.
+    if (b.dataset.theme) state.theme = b.dataset.theme; else state.font = b.dataset.font;
     save();
-    // Troca as cores com uma passagem suave onde o navegador permite.
     if (document.startViewTransition && !calm.matches) document.startViewTransition(paintControls); else paintControls();
   };
   $('dense').onclick = () => { state.brief = !state.brief; save(); paintStatus(); rebuild(); };
@@ -899,6 +911,7 @@ document.body.classList.toggle('brief', brief());
     setTimeout(() => commit(), 0);
   });
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('lookMenu').hidden) { openLook(false); $('lookBtn').focus(); return; }
     if (e.key === 'Escape' && openId && !(e.target.id === 'search' && e.target.value)) { closeDetail(); return; }
     if (e.key === 'Enter' && e.target.classList.contains('money')) e.target.blur(); });
   wide.addEventListener('change', () => { if (db) rebuild(); });
