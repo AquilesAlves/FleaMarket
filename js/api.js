@@ -22,6 +22,13 @@
     item.scan = p && p.lastScan ? Date.parse(p.lastScan) : null;
   }
 
+  function kindOf(t) {
+    const has = (...k) => k.some((x) => t.includes(x));
+    return has('ammo', 'grenade') ? 'ammo' : has('meds', 'injectors') ? 'meds' : has('provisions') ? 'food'
+      : has('armor', 'armorPlate', 'rig', 'helmet', 'backpack', 'wearable') ? 'gear'
+        : has('gun', 'mods', 'preset') ? 'guns' : 'other';
+  }
+
   function slim(raw) {
     const src = raw.items.items, traders = {}, items = {};
     for (const t of Object.values(raw.traders)) {
@@ -32,6 +39,20 @@
       need.add(b.offeredItem.item);
       b.requiredItems.forEach((r) => need.add(r.item));
     }
+    // Coletes feitos no esconderijo vêm com as placas da montagem padrão.
+    const presets = {};
+    for (const i of Object.values(src)) if (i.types.includes('preset')) presets[i.normalizedName] = i;
+    const insideOf = (id) => {
+      const i = src[id], kind = i && i.properties && i.properties.propertiesType;
+      const p = /ChestRig|ItemPropertiesArmor$/.test(kind || '') && presets[i.normalizedName + '-default'];
+      return p ? p.containsItems.filter((x) => x.item !== id && src[x.item].properties.propertiesType === 'ItemPropertiesArmorAttachment')
+        .map((x) => ({ item: x.item, count: x.count })) : [];
+    };
+    for (const c of raw.crafts) {
+      need.add(c.productItem.item);
+      c.requiredItems.forEach((r) => need.add(r.item));
+      insideOf(c.productItem.item).forEach((x) => need.add(x.item));
+    }
     for (const id of need) {
       const i = src[id];
       if (!i) continue;
@@ -40,7 +61,8 @@
         name: raw.names[i.name] || i.normalizedName,
         short: raw.names[i.shortName] || '',
         slug: i.normalizedName,
-        icon: i.iconLink,
+        kind: kindOf(i.types),
+        cls: (i.properties && i.properties.class) || 0,
         bg: i.backgroundColor,
         base: i.basePrice,
         noFlea: i.types.includes('noFlea'),
@@ -64,27 +86,57 @@
         req: b.requiredItems.map((r) => ({ item: r.item, count: r.count, minLevel: r.attributes && r.attributes.minLevel })),
         out: { item: b.offeredItem.item, count: b.offeredItem.count },
       }));
+    const stations = {};
+    for (const st of Object.values(raw.stations)) stations[st.id] = { slug: st.normalizedName, name: raw.hideout[st.name] || st.normalizedName };
+    const crafts = raw.crafts
+      .filter((c) => items[c.productItem.item] && c.requiredItems.every((r) => items[r.item]))
+      .map((c) => ({
+        id: c.id,
+        station: stations[c.station].slug,
+        level: c.level,
+        duration: c.duration,
+        quest: c.taskUnlock ? raw.quests[c.taskUnlock + ' name'] || 'quest' : c.requiredQuestItems.length ? 'com item de quest' : null,
+        edition: c.gameEditions.length > 0,
+        req: c.requiredItems.map((r) => ({ item: r.item, count: r.count, tool: !!(r.attributes && r.attributes.tool) })),
+        out: { item: c.productItem.item, count: c.productItem.count },
+        inside: insideOf(c.productItem.item),
+      }));
+    const used = {};
+    for (const st of Object.values(stations)) {
+      const lv = crafts.filter((c) => c.station === st.slug).map((c) => c.level);
+      if (lv.length) used[st.slug] = { name: st.name, max: Math.max(...lv) };
+    }
     const pics = {};
     for (const t of Object.values(raw.traders)) pics[t.normalizedName] = t.imageLink;
     const f = raw.items.fleaMarket;
     return {
-      items, barters, pics,
+      items, barters, crafts, stations: used, pics,
       flea: { ti: f.sellOfferFeeRate, tr: f.sellRequirementFeeRate, minLevel: f.minPlayerLevel },
     };
   }
 
   async function loadAll(mode, lang) {
-    const [items, barters, traders, names, quests, prices] = await Promise.all([
-      get(mode + '/items'), get(mode + '/barters'), get(mode + '/traders'),
-      get(mode + '/items_' + lang), get(mode + '/tasks_' + lang), get(mode + '/prices'),
+    const [items, barters, crafts, traders, hideout, prices, names, quests, places] = await Promise.all([
+      get(mode + '/items'), get(mode + '/barters'), get(mode + '/crafts'), get(mode + '/traders'), get(mode + '/hideout'), get(mode + '/prices'),
+      get(mode + '/items_' + lang), get(mode + '/tasks_' + lang), get(mode + '/hideout_' + lang),
     ]);
     const db = slim({
-      items: items.data, barters: barters.data, traders: traders.data.traders || traders.data,
-      names: names.data, quests: quests.data,
+      items: items.data, barters: barters.data, crafts: crafts.data.crafts || crafts.data,
+      traders: traders.data.traders || traders.data, stations: hideout.data.stations || hideout.data,
+      names: names.data, quests: quests.data, hideout: places.data,
     });
     mergePrices(db, prices);
     db.loadedAt = Date.now();
     return db;
+  }
+
+  /** Resumo dos últimos 7 dias de um item. */
+  async function week(mode, id) {
+    const all = (await get(mode + '/prices/' + id)).data;
+    const from = Date.now() - 7 * 864e5;
+    const p = all.filter((x) => x.currency === 'RUB' && x.timestamp >= from && x.price > 0).map((x) => x.price);
+    if (!p.length) return null;
+    return { min: Math.min(...p), max: Math.max(...p), avg: p.reduce((a, b) => a + b, 0) / p.length };
   }
 
   function mergePrices(db, res) {
@@ -97,5 +149,5 @@
     mergePrices(db, await get(mode + '/prices'));
   }
 
-  return { loadAll, refreshPrices, slim, mergePrices };
+  return { loadAll, refreshPrices, week, slim, mergePrices };
 });

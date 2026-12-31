@@ -59,8 +59,26 @@
     return !item.noFlea && lvl >= ctx.flea.minLevel && lvl >= (item.minFlea || 0);
   }
 
-  /** Onde comprar uma unidade mais barato. */
-  function buyOption(item, count, ctx) {
+  /** Custo de conseguir o item por outra troca. Só um nível, para não entrar em círculo. */
+  function chainOptions(item, count, ctx) {
+    const out = [];
+    for (const b of (ctx.barterBy && ctx.barterBy[item.id]) || []) {
+      if (b.id === ctx.current || b.quest || b.level > (ctx.profile.traders[b.trader] || 0)) continue;
+      const runs = Math.ceil(count / b.out.count);
+      if (runs > (b.limit || 1) || b.req.some((r) => r.item === item.id)) continue;
+      let sum = 0;
+      for (const r of b.req) {
+        const o = buyOption(ctx.items[r.item], r.count * runs, ctx, true);
+        if (!o) { sum = null; break; }
+        sum += o.unit * r.count * runs;
+      }
+      if (sum != null) out.push({ from: 'barter', barter: b, unit: Math.ceil(sum / count) });
+    }
+    return out;
+  }
+
+  /** Onde conseguir o item mais barato. O preço digitado pela pessoa vale mais que todos. */
+  function buyOption(item, count, ctx, nested) {
     const own = ctx.overrides.buy[item.id];
     const opts = [];
     const p = marketPrice(item, 'buy', ctx.priceMode);
@@ -70,10 +88,11 @@
       if (o.limit && o.limit < count) continue;
       opts.push({ from: o.trader, unit: o.price });
     }
+    if (ctx.chain && !nested) opts.push(...chainOptions(item, count, ctx));
     opts.sort((a, b) => a.unit - b.unit);
     const best = opts[0] || null;
     if (own != null) return { from: 'own', unit: own, market: best };
-    return best && { from: best.from, unit: best.unit, market: best };
+    return best && Object.assign({ market: best }, best);
   }
 
   function bestTrader(item, ctx) {
@@ -99,26 +118,15 @@
     return out;
   }
 
-  function evaluate(barter, ctx) {
-    const items = ctx.items, ov = ctx.overrides;
-    const missing = [];
-    const parts = barter.req.map((r) => {
-      const item = items[r.item];
-      const b = buyOption(item, r.count, ctx);
-      if (!b) missing.push(item.id);
-      return { item, count: r.count, minLevel: r.minLevel, buy: b, total: b ? b.unit * r.count : null };
-    });
-    const cost = missing.length ? null : parts.reduce((s, p) => s + p.total, 0);
-
-    const out = items[barter.out.item], q = barter.out.count;
+  /** Melhor venda de um item, no Flea ou no mercador. id é a troca ou craft com valores digitados. */
+  function evalSale(id, out, q, ctx) {
+    const ov = ctx.overrides;
     const feeArgs = {
       base: out.base, count: q, ti: ctx.flea.ti, tr: ctx.flea.tr,
       intel: ctx.profile.intel, hideout: ctx.profile.hideout,
     };
-    const ownPrice = ov.sell[barter.id], ownFee = ov.fee[barter.id];
-    const venue = ov.venue[barter.id] || 'auto';
+    const ownPrice = ov.sell[id], ownFee = ov.fee[id], venue = ov.venue[id] || 'auto';
     const canFlea = fleaOpen(out, ctx);
-
     let flea = null;
     const mp = marketPrice(out, 'sell', ctx.priceMode);
     const fp = ownPrice != null && venue !== 'trader' ? ownPrice : mp;
@@ -131,52 +139,109 @@
     const bt = bestTrader(out, ctx);
     const tp = ownPrice != null && (venue === 'trader' || !canFlea) ? ownPrice : bt && bt.price;
     if (tp) trader = { venue: 'trader', trader: bt && bt.trader, unit: tp, market: bt && bt.price, gross: tp * q, fee: 0, estFee: 0, net: tp * q };
-
     let sale;
     if (venue === 'flea') sale = flea;
     else if (venue === 'trader') sale = trader;
     else if (ownPrice != null && flea) sale = flea;
     else sale = !flea ? trader : !trader ? flea : flea.net >= trader.net ? flea : trader;
+    return { sale, flea, trader, canFlea, feeArgs, ownPrice, ownFee };
+  }
 
-    const res = { barter, out, parts, cost, sale, flea, trader, canFlea, missing, ready: cost != null && !!sale };
-    if (cost != null) {
-      const onFlea = sale ? sale.venue === 'flea' : canFlea;
-      res.breakEven = onFlea
-        ? breakEven(cost, Object.assign({ fixedFee: ownFee }, feeArgs))
-        : Math.ceil(cost / q);
+  /** src é uma troca ou um craft (tem station). */
+  function evaluate(src, ctx) {
+    const c = Object.assign({}, ctx, { current: src.id });
+    const items = ctx.items, missing = [];
+    const inside = src.inside || [];
+    const parts = [], tools = [];
+    for (const r of src.req) {
+      const item = items[r.item];
+      const b = buyOption(item, r.count, c);
+      if (r.tool) { tools.push({ item, count: r.count, buy: b }); continue; }
+      // Placa que entra no craft e volta dentro do colete não é gasta.
+      const back = inside.find((x) => x.item === r.item);
+      const reuse = back ? Math.min(back.count, r.count) : 0;
+      const pay = r.count - reuse;
+      if (!b && pay > 0) missing.push(item.id);
+      parts.push({ item, count: r.count, reuse, pay, minLevel: r.minLevel, buy: b, total: pay === 0 ? 0 : b ? b.unit * pay : null });
+    }
+    const cost = missing.length ? null : Math.round(parts.reduce((s, p) => s + p.total, 0));
+
+    const out = items[src.out.item], q = src.out.count;
+    const s = evalSale(src.id, out, q, c), sale = s.sale;
+
+    const extras = [];
+    for (const x of inside) {
+      const used = parts.find((p) => p.item.id === x.item);
+      const n = x.count - (used ? used.reuse : 0);
+      if (n > 0) extras.push({ item: items[x.item], count: n, repeat: !!used, sale: evalSale('', items[x.item], n, c).sale });
+    }
+    const bonus = extras.reduce((t, e) => t + (e.sale ? e.sale.net : 0), 0);
+
+    const res = { src, out, parts, tools, extras, bonus, cost, sale, flea: s.flea, trader: s.trader, canFlea: s.canFlea, missing, ready: cost != null && !!sale };
+    if (cost != null && !ctx.fast) {
+      const target = Math.max(0, cost - bonus);
+      const onFlea = sale ? sale.venue === 'flea' : s.canFlea;
+      res.breakEven = onFlea ? breakEven(target, Object.assign({ fixedFee: s.ownFee }, s.feeArgs)) : Math.ceil(target / q);
     }
     if (res.ready) {
-      res.profit = sale.net - cost;
+      const income = sale.net + bonus;
+      res.profit = Math.round(income - cost);
       res.roi = cost > 0 ? res.profit / cost : null;
-      const limit = barter.limit || 1;
-      const afford = ctx.profile.budget && cost > 0 ? Math.floor(ctx.profile.budget / cost) : limit;
-      res.runs = Math.max(0, Math.min(limit, afford));
-      res.perReset = res.profit * Math.max(1, res.runs);
+      res.runs = src.limit || 1;
+      res.perReset = res.profit * res.runs;
+      for (const p of parts) p.max = p.pay > 0 ? Math.floor((income - (cost - p.total)) / p.pay) : null;
 
       const issues = [];
-      if (sale.venue === 'flea' && ownPrice == null) {
+      if (sale.venue === 'flea' && s.ownPrice == null) {
         for (const k of priceIssues(out, ctx.now)) issues.push({ item: out, kind: k, selling: true });
       }
       for (const p of parts) {
         // Só conta ingrediente que pesa no custo.
-        if (p.buy.from !== 'flea' || p.total < cost * 0.15) continue;
-        for (const k of priceIssues(p.item, ctx.now)) issues.push({ item: p.item, kind: k });
+        if (!p.buy || p.buy.from !== 'flea' || p.total < cost * 0.15) continue;
+        for (const k of priceIssues(p.item, ctx.now)) issues.push({ item: p.item, kind: k, heavy: p.total >= cost * 0.4 });
       }
       res.issues = issues;
-      const selling = issues.filter((i) => i.selling).length;
-      res.trust = !issues.length ? 'high' : selling >= 1 || issues.length >= 3 ? 'low' : 'mid';
+      res.trust = !issues.length ? 'high' : issues.some((i) => i.selling || i.heavy) || issues.length >= 3 ? 'low' : 'mid';
     }
+    if (src.station) craftExtras(res, c);
     return res;
   }
 
-  /** Aceita "1.250.000", "90k", "1,5kk" e "2m". Vazio ou inválido = null. */
+  /** Tempo, lucro por hora e quanto custa fazer em vez de comprar. */
+  function craftExtras(res, ctx) {
+    const src = res.src;
+    res.hours = (src.duration * (1 - 0.0075 * (ctx.profile.crafting || 0))) / 3600;
+    if (res.ready) res.perHour = Math.round(res.profit / res.hours);
+    if (res.cost == null) return;
+    const dup = res.extras.find((e) => e.repeat);
+    let item, n, make;
+    if (dup) {
+      // Craft que devolve placa a mais: o ganho é a placa, e a venda do colete abate o custo.
+      item = dup.item; n = dup.count;
+      make = (res.cost - (res.sale ? res.sale.net : 0)) / n;
+    } else {
+      item = res.out; n = src.out.count;
+      make = (res.cost - res.bonus) / n;
+    }
+    const b = buyOption(item, n, Object.assign({}, ctx, { overrides: Object.assign({}, ctx.overrides, { buy: {} }) }));
+    res.use = { item, count: n, make: Math.round(make), buy: b, dup: !!dup, save: b ? Math.round((b.unit - make) * n) : null };
+  }
+
+  /**
+   * Digitar 35 vale 35.000. Até 9.999 conta como milhar; de 10.000 em diante,
+   * ou com ponto de milhar (35.000), vale o número inteiro. Também aceita 35k e 12kk.
+   */
   function parseMoney(txt) {
-    const m = String(txt == null ? '' : txt).trim().toLowerCase().replace(/[₽\s]/g, '')
-      .match(/^([\d.,]+)(kk|k|m)?$/);
+    const t = String(txt == null ? '' : txt).trim().toLowerCase().replace(/[₽\s]/g, '');
+    const m = t.match(/^(\d[\d.,]*|,\d+)(kk|k|m)?$/);
     if (!m) return null;
     let n;
-    if (m[2]) n = parseFloat(m[1].replace(',', '.')) * (m[2] === 'k' ? 1e3 : 1e6);
-    else n = parseInt(m[1].replace(/[.,]/g, ''), 10);
+    if (!m[2] && /^\d{1,3}(\.\d{3})+$/.test(m[1])) n = Number(m[1].replace(/\./g, ''));
+    else {
+      n = parseFloat(m[1].replace(',', '.'));
+      if (m[2]) n *= m[2] === 'k' ? 1e3 : 1e6;
+      else if (n < 10000) n *= 1e3;
+    }
     return Number.isFinite(n) ? Math.round(n) : null;
   }
 

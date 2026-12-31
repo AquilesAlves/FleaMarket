@@ -1,9 +1,14 @@
 # Versões
 
-## 1.0.0
+## 2.0.0
 
-- Ranking das trocas por lucro, retorno ou lucro por reset, em PvP e PvE.
-- Preços, taxa e trocas atualizados pelo tarkov.dev.
-- Filtros por nível dos mercadores, nível do jogador, dinheiro, quest e confiança do preço.
-- Detalhe de cada troca com ingredientes, preço de empate e valores editáveis.
-- Valores salvos no navegador e uso sem internet com os últimos dados.
+- Aba **Crafts**: para vender (lucro por hora, "volto em 8 horas", melhor de cada estação) e para usar (custo de fazer comparado ao de comprar).
+- Crafts que devolvem uma placa a mais, como o do TacTec, mostram o custo real da placa extra.
+- Aba **Feitas**: registro do lucro real.
+- Preço mais recente como padrão, com a idade da leitura de cada item e o preço máximo a pagar por ingrediente.
+- Digitar 35 vale 35.000. Botão para voltar ao preço de mercado, limpar todos os valores e desfazer.
+- Setas de subida e descida por mudança de preço do mercado, com o motivo.
+- Trocas em cadeia opcionais, trocas acompanhadas com aviso e quantidade de trocas por reset no ícone.
+- Visual novo com animações, detalhes ao lado da lista e uso da largura toda da tela. Mercadores e nível ficam no botão Perfil.
+- Removido o campo de dinheiro para investir.
+

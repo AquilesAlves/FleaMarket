@@ -1,47 +1,73 @@
 (function () {
   'use strict';
-  const VERSION = '1.0.0';
-  const KEY = 'flea.state.v1', CACHE = 'flea.cache.v1.';
-  const PAGE = 40, PRICE_EVERY = 5 * 60e3, FULL_EVERY = 3 * 3600e3;
-  const ORDER = ['prapor', 'therapist', 'skier', 'peacekeeper', 'mechanic', 'ragman', 'jaeger', 'ref'];
+  const VERSION = '2.0.0';
+  const KEY = 'flea.state.v1', CACHE = 'flea.cache.v2.';
+  const PAGE = 60, MIN = 60e3, HOUR = 3600e3, PRICE_EVERY = 5 * MIN, FULL_EVERY = 3 * HOUR;
+  const TRADERS = ['prapor', 'therapist', 'skier', 'peacekeeper', 'mechanic', 'ragman', 'jaeger', 'ref'];
+  const KINDS = { gear: 'Proteção', ammo: 'Munição', meds: 'Remédios', food: 'Comida', guns: 'Armas', other: 'Outros' };
+  const FLAGS = ['onlyProfit', 'bestStation', 'hideQuest', 'hideLow', 'chain', 'onlyStar'];
 
   const $ = (id) => document.getElementById(id);
-  const nf = new Intl.NumberFormat('pt-BR');
+  const nf = new Intl.NumberFormat('pt-BR'), nf2 = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
   const fmt = (n) => (n == null ? '–' : nf.format(Math.round(n)));
+  const qty = (n) => nf2.format(n);
   const sign = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + nf.format(Math.abs(Math.round(n)));
   const pct = (n) => (n == null ? '–' : (n < 0 ? '−' : '') + nf.format(Math.abs(Math.round(n * 100))) + '%');
+  const plural = (n, a, b) => n + ' ' + (n === 1 ? a : b);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
   const cap = (s) => (s || '').split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  // Valor no campo de um jeito que, se for lido de novo, dá o mesmo número.
+  const inText = (n) => (n == null ? '' : n > 0 && n < 1000 ? String(n / 1000).replace('.', ',') : fmt(n));
+  function ago(t) {
+    const m = Math.max(0, Math.round((Date.now() - t) / MIN));
+    if (m < 1) return 'agora';
+    if (m < 60) return 'há ' + m + ' min';
+    if (m < 1440) return 'há ' + Math.floor(m / 60) + 'h' + (m < 600 && m % 60 ? String(m % 60).padStart(2, '0') : '');
+    return 'há ' + plural(Math.round(m / 1440), 'dia', 'dias');
+  }
+  function span(h) {
+    const m = Math.round(h * 60);
+    return m < 60 ? m + ' min' : Math.floor(m / 60) + 'h' + (m % 60 ? String(m % 60).padStart(2, '0') : '');
+  }
 
   // ---------- estado salvo ----------
+  const blankOv = () => ({ buy: {}, sell: {}, fee: {}, venue: {} });
   const blankMode = () => ({
-    profile: { level: 40, intel: 1, hideout: 0, budget: 0, traders: Object.fromEntries(ORDER.map((t) => [t, 4])) },
-    overrides: { buy: {}, sell: {}, fee: {}, venue: {} },
+    profile: { level: 40, intel: 1, hideout: 0, crafting: 0, stations: {}, traders: Object.fromEntries(TRADERS.map((t) => [t, 4])) },
+    overrides: blankOv(), stars: {}, log: [],
   });
   const state = load();
   function load() {
-    const s = { mode: 'regular', lang: 'en', priceMode: 'safe', sort: 'profit', onlyProfit: true, hideQuest: false, hideLow: false, modes: {} };
+    const s = {
+      v: 2, tab: 'trades', mode: 'regular', lang: 'en', priceMode: 'low', sort: 'profit', craftView: 'sell', away: 0,
+      kinds: ['gear', 'ammo', 'meds', 'food', 'guns'],
+      onlyProfit: true, bestStation: false, hideQuest: false, hideLow: false, chain: false, onlyStar: false, modes: {},
+    };
     try {
       const saved = JSON.parse(localStorage.getItem(KEY));
-      if (saved) Object.assign(s, saved);
+      // Na versão 1 o preço cauteloso era o padrão; agora é o mais recente.
+      if (saved && !saved.v) saved.priceMode = 'low';
+      if (saved) Object.assign(s, saved, { v: 2 });
+      else s.fresh = true;
     } catch (e) { /* dado corrompido: começa do zero */ }
     for (const m of ['regular', 'pve']) {
       const b = blankMode(), o = s.modes[m] || {};
       s.modes[m] = {
-        profile: Object.assign(b.profile, o.profile, { traders: Object.assign(b.profile.traders, o.profile && o.profile.traders) }),
-        overrides: Object.assign(b.overrides, o.overrides),
+        profile: Object.assign({}, b.profile, o.profile, { traders: Object.assign(b.profile.traders, o.profile && o.profile.traders) }),
+        overrides: Object.assign(b.overrides, o.overrides), stars: o.stars || {}, log: o.log || [],
       };
     }
     return s;
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
-    catch (e) { setStatus('O navegador não deixou salvar seus valores.', true); }
+    catch (e) { toast('O navegador não deixou salvar seus valores.'); }
   }
   const mine = () => state.modes[state.mode];
 
   // ---------- dados ----------
-  let db = null, order = [], shown = PAGE, openId = null, token = 0, busy = false, failed = false;
+  let db = null, token = 0, busy = false, failed = false;
+  const srcById = new Map();
   const cacheKey = () => CACHE + state.mode + '.' + state.lang;
 
   function readCache() {
@@ -50,21 +76,45 @@
   function writeCache() {
     try { localStorage.setItem(cacheKey(), JSON.stringify(db)); } catch (e) { /* sem espaço: só perde o uso offline */ }
   }
+  function setDb(next) {
+    db = next;
+    srcById.clear();
+    db.barters.concat(db.crafts).forEach((s) => srcById.set(s.id, s));
+    db.barterBy = undefined;
+    by = {};
+    db.barters.forEach((b) => (by[b.out.item] = by[b.out.item] || []).push(b));
+  }
+  let by = {};
+  const snapshot = (d) => {
+    const p = {};
+    for (const i of Object.values(d.items)) if (i.avg) p[i.id] = [i.avg, i.low];
+    return { at: d.syncedAt || Date.now(), p };
+  };
+  // Guarda preços da última hora e meia, para mostrar quem subiu ou desceu.
+  function keepSnap(old, next) {
+    const snaps = (old.snaps || []).slice(), last = snaps[snaps.length - 1];
+    if (!last || Date.now() - last.at > 20 * MIN) snaps.push(snapshot(old));
+    while (snaps.length > 1 && Date.now() - snaps[0].at > 90 * MIN) snaps.shift();
+    next.snaps = snaps;
+  }
 
-  async function sync(force) {
+  async function sync() {
     const my = ++token, mode = state.mode, lang = state.lang;
     busy = true; failed = false; paintStatus();
     try {
-      const stale = !db || Date.now() - db.loadedAt > FULL_EVERY;
-      if (stale || force) {
+      if (!db || Date.now() - db.loadedAt > FULL_EVERY) {
         const fresh = await Api.loadAll(mode, lang);
         if (my !== token) return;
-        db = fresh;
+        if (db) keepSnap(db, fresh);
+        setDb(fresh);
       } else {
+        const before = { items: Object.fromEntries(Object.entries(db.items).map(([k, i]) => [k, { id: k, avg: i.avg, low: i.low }])), snaps: db.snaps, syncedAt: db.syncedAt };
         const target = db;
         await Api.refreshPrices(target, mode);
         if (my !== token) return;
+        keepSnap(before, target);
       }
+      db.syncedAt = Date.now();
       writeCache();
     } catch (e) {
       if (my !== token) return;
@@ -73,287 +123,621 @@
     }
     busy = false;
     paintStatus();
-    if (db) { paintTraders(); refreshList(); }
-    else $('list').innerHTML = '<li class="empty">Não consegui baixar os dados do tarkov.dev. Verifique sua internet e clique em Atualizar.</li>';
+    if (!db) { $('list').innerHTML = '<li class="empty">Não consegui baixar os dados do tarkov.dev. Verifique sua internet e clique em Atualizar.</li>'; return; }
+    paintProfile();
+    if (typing()) paintNumbers(); else rebuild();
+    checkStars();
   }
 
   function switchData() {
-    db = readCache(); openId = null; shown = PAGE;
-    if (db) { paintTraders(); rebuild(); }
-    else { $('list').innerHTML = '<li class="empty">Baixando trocas e preços…</li>'; $('count').textContent = ''; $('more').hidden = true; }
-    sync(false);
+    openId = null; detail = null; rows.clear(); $('list').innerHTML = ''; $('side').innerHTML = '';
+    db = null;
+    const c = readCache();
+    if (c && c.crafts) { setDb(c); paintProfile(); rebuild(); }
+    else { $('list').innerHTML = '<li class="empty">Baixando trocas, crafts e preços…</li>'; $('count').textContent = ''; }
+    sync();
   }
 
-  function setStatus(txt, err) { const s = $('status'); s.textContent = txt; s.className = err ? 'err' : ''; }
-  function ago(t) {
-    const m = Math.max(0, Math.round((Date.now() - t) / 60e3));
-    return m < 1 ? 'agora' : m < 60 ? 'há ' + m + ' min' : m < 2880 ? 'há ' + Math.round(m / 60) + ' h' : 'há ' + Math.round(m / 1440) + ' dias';
-  }
   function paintStatus() {
+    const s = $('status');
     $('refresh').disabled = busy;
-    if (busy) return setStatus(db ? 'Atualizando…' : 'Baixando dados…');
-    if (failed) return setStatus(db ? 'Sem conexão. Usando preços de ' + ago(db.pricesAt).replace('há ', '') + ' atrás' : 'Sem conexão', true);
-    if (db) setStatus('Preços atualizados ' + ago(db.pricesAt));
+    s.className = failed ? 'err' : '';
+    if (busy) { s.textContent = db ? 'Atualizando…' : 'Baixando dados…'; return; }
+    if (!db) { s.textContent = 'Sem conexão'; return; }
+    const t = Object.values(db.items).filter((i) => i.avg && i.scan).map((i) => i.scan).sort((a, b) => a - b);
+    const read = t.length ? ago(t[t.length >> 1]) : '–';
+    s.textContent = (failed ? 'Sem conexão. ' : '') + 'Flea lido ' + read;
+    s.title = 'Metade dos preços foi lida no Flea ' + read + ' ou depois. Cada item mostra a própria idade nos detalhes.';
   }
 
-  // ---------- cálculo e ordem ----------
-  const ctx = () => ({
-    items: db.items, flea: db.flea, now: Date.now(), priceMode: state.priceMode,
-    profile: mine().profile, overrides: mine().overrides,
-  });
-  const byId = new Map();
+  // ---------- cálculo ----------
+  let order = [], shown = PAGE, openId = null, moves = {}, res = new Map(), titles = {};
+  const crafts = () => state.tab === 'crafts';
+  const using = () => crafts() && state.craftView === 'use';
+
+  function ctx(old) {
+    let items = db.items;
+    if (old) {
+      items = {};
+      for (const i of Object.values(db.items)) { const p = old.p[i.id]; items[i.id] = Object.assign({}, i, { avg: p ? p[0] : null, low: p ? p[1] : null }); }
+    }
+    return { items, flea: db.flea, now: Date.now(), priceMode: state.priceMode, chain: state.chain, barterBy: by, fast: !!old, profile: mine().profile, overrides: mine().overrides };
+  }
+
+  function unlocked(s) {
+    const p = mine().profile;
+    if (!s.station) return s.level <= (p.traders[s.trader] || 0);
+    const lv = p.stations[s.station];
+    return s.level <= (lv == null ? db.stations[s.station].max : lv);
+  }
+
+  function compute(c) {
+    const q = $('search').value.trim().toLowerCase(), away = +state.away;
+    const out = { list: [], noPrice: 0, total: 0, winning: 0, map: new Map(), titles: {} };
+    for (const s of crafts() ? db.crafts : db.barters) {
+      if (!unlocked(s)) continue;
+      const r = Calc.evaluate(s, c);
+      out.map.set(s.id, r);
+      const pin = s.id === openId;
+      const names = [r.out, r.use && r.use.item].concat(r.parts.map((x) => x.item)).filter(Boolean);
+      const hit = !q || names.some((i) => (i.name + ' ' + i.short).toLowerCase().includes(q));
+      const ok = using() ? !!r.use : r.ready;
+      if (!ok) { out.noPrice++; if ((q && hit) || pin) out.list.push(r); continue; }
+      out.total++;
+      if (using() ? r.use.save > 0 : r.profit > 0) out.winning++;
+      if (pin) { out.list.push(r); continue; }
+      if (!hit || (state.hideQuest && s.quest) || (state.onlyStar && !mine().stars[s.id])) continue;
+      if (using()) {
+        if (!q && !state.kinds.includes(r.use.item.kind)) continue;
+        if (!q && r.use.save != null && r.use.save <= 0 && !r.use.dup) continue;
+      } else {
+        if (state.onlyProfit && !q && r.profit <= 0) continue;
+        if (state.hideLow && r.trust === 'low') continue;
+        if (crafts() && away && r.hours > away) continue;
+      }
+      out.list.push(r);
+    }
+    const k = using() ? null : crafts() ? (away ? 'profit' : 'perHour') : state.sort;
+    const val = (r) => (using() ? (r.use ? r.use.save == null ? -1e12 + (r.use.dup ? 1e11 : 0) - r.use.make : r.use.save : -Infinity)
+      : r.ready && r[k] != null ? r[k] : -Infinity);
+    out.list.sort((a, b) => { const x = val(a), y = val(b); return x === y ? 0 : y > x ? 1 : -1; });
+    if (crafts() && !using() && state.bestStation) {
+      const seen = new Set();
+      out.list = out.list.filter((r) => r.src.id === openId || (!seen.has(r.src.station) && seen.add(r.src.station)));
+    }
+    if (using()) {
+      const cheap = out.list.find((r) => r.use && r.use.save != null), only = out.list.find((r) => r.use && r.use.save == null);
+      if (cheap) out.titles[cheap.src.id] = ['Sai mais barato fazer do que comprar', ''];
+      if (only) out.titles[only.src.id] = ['Só fazendo', 'Você não consegue comprar no Flea nem direto com seus mercadores.'];
+    }
+    out.order = out.list.map((r) => r.src.id);
+    return out;
+  }
 
   function rebuild() {
+    paintControls();
+    if (state.tab === 'log') return paintLog();
     if (!db) return;
-    const c = ctx(), p = c.profile, q = $('search').value.trim().toLowerCase();
-    byId.clear();
-    let noPrice = 0, evaluated = 0, winning = 0;
-    const list = [];
-    for (const b of db.barters) {
-      if (b.level > (p.traders[b.trader] || 0)) continue;
-      const r = Calc.evaluate(b, c);
-      byId.set(b.id, r);
-      const hit = !q || [r.out, ...r.parts.map((x) => x.item)].some((i) => (i.name + ' ' + i.short).toLowerCase().includes(q));
-      if (!r.ready) {
-        noPrice++;
-        // Sem preço completo só aparece se a pessoa procurar por ela.
-        if (q && hit) list.push(r);
-        continue;
-      }
-      evaluated++;
-      if (r.profit > 0) winning++;
-      if (!hit) continue;
-      if (state.onlyProfit && !q && r.profit <= 0) continue;
-      if (state.hideQuest && b.quest) continue;
-      if (state.hideLow && r.trust === 'low') continue;
-      if (p.budget && r.cost > p.budget) continue;
-      list.push(r);
+    const now = compute(ctx());
+    res = now.map; order = now.order; titles = now.titles; moves = {};
+    const snap = db.snaps && db.snaps[0];
+    if (snap && !using() && !$('search').value) {
+      const old = compute(ctx(snap));
+      const was = new Map(old.order.map((id, i) => [id, i]));
+      order.forEach((id, i) => {
+        const o = was.get(id);
+        if (o === i) return;
+        moves[id] = { d: o == null ? null : o - i, from: o, why: reason(old.map.get(id), res.get(id)), at: snap.at };
+      });
     }
-    const k = state.sort, val = (r) => (r.ready && r[k] != null ? r[k] : -Infinity);
-    list.sort((a, b) => { const x = val(a), y = val(b); return x === y ? 0 : y > x ? 1 : -1; });
-    order = list.map((r) => r.barter.id);
-    $('count').textContent = q
-      ? order.length + (order.length === 1 ? ' troca encontrada' : ' trocas encontradas') + ', incluindo as que dão prejuízo'
-      : winning + ' de ' + evaluated + ' trocas dão lucro com seus mercadores.' +
-        (order.length < (state.onlyProfit ? winning : evaluated) ? ' ' + order.length + ' passam nos seus filtros.' : '') +
-        (noPrice ? ' Outras ' + noPrice + ' ficaram de fora porque usam item que você não consegue comprar no Flea, como GP coin.' : '');
+    if (wide.matches && (!openId || !res.has(openId))) openId = order[0] || null;
+    paintCount(now);
     paintList();
+    paintDetail();
   }
 
-  // Com uma troca aberta, atualiza os números sem mudar a posição das linhas.
-  function refreshList() {
-    if (!openId) return rebuild();
-    const c = ctx();
-    for (const id of order) {
-      const b = db.barters.find((x) => x.id === id);
-      if (!b) { openId = null; return rebuild(); }
-      byId.set(id, Calc.evaluate(b, c));
-      const row = document.querySelector('[data-row="' + id + '"]');
-      if (row) row.innerHTML = rowInner(byId.get(id), order.indexOf(id) + 1);
+  function reason(a, b) {
+    if (!a || !b || !a.ready || !b.ready) return '';
+    let best = { v: 0 };
+    const see = (item, x, y, weight) => { const v = Math.abs((y - x) * weight); if (x && y && v > Math.abs(best.v)) best = { v, item, p: y / x - 1 }; };
+    see(b.out, a.sale.unit, b.sale.unit, b.src.out.count);
+    b.parts.forEach((p, i) => { const o = a.parts[i]; if (p.buy && o.buy) see(p.item, o.buy.unit, p.buy.unit, p.pay); });
+    return best.v && Math.abs(best.p) >= 0.005 ? best.item.name + (best.p > 0 ? ' subiu ' : ' caiu ') + pct(Math.abs(best.p)) : 'outras mudaram de preço';
+  }
+
+  function paintCount(n) {
+    const q = $('search').value.trim();
+    let t;
+    if (q) t = plural(order.length, 'resultado', 'resultados') + ', incluindo os que não compensam';
+    else if (using()) t = plural(n.winning, 'craft sai', 'crafts saem') + ' mais barato do que comprar.';
+    else {
+      t = n.winning + ' de ' + n.total + (crafts() ? ' crafts' : ' trocas') + ' dão lucro agora.';
+      if (n.noPrice) t += ' Outros ' + n.noPrice + ' usam item que não se compra no Flea.';
+      if (!crafts()) t = t.replace('Outros', 'Outras').replace(' usam item que não se compra no Flea.', ' usam item que não se compra no Flea, como GP coin.');
     }
-    paintDetailNumbers();
+    $('count').textContent = t;
+    const o = mine().overrides, k = Object.keys(o.buy).length + Object.keys(o.sell).length + Object.keys(o.fee).length;
+    $('mineBar').hidden = !k;
+    $('mineBar').firstElementChild.textContent = plural(k, 'valor seu', 'valores seus') + ' no lugar do mercado.';
   }
 
   // ---------- lista ----------
-  const cell = (i, n, small) =>
-    '<span class="cell ' + (small ? 's ' : '') + 'bg-' + esc(i.bg || 'grey') + '" title="' + esc((n > 1 ? n + '× ' : '') + i.name) + '">' +
-    '<img src="' + esc(i.icon) + '" alt="" loading="lazy">' + (n > 1 ? '<b>' + n + '</b>' : '') + '</span>';
-
+  const cell = (i, n, size, runs) =>
+    '<span class="cell ' + (size || '') + ' bg-' + esc(i.bg || 'grey') + '" title="' + esc((n > 1 ? qty(n) + '× ' : '') + i.name) + '">' +
+    '<img src="https://assets.tarkov.dev/' + i.id + (size === 'l' ? '-512' : '-icon') + '.webp" alt="" loading="lazy">' +
+    (n !== 1 ? '<b>' + qty(n) + '</b>' : '') + (runs > 1 ? '<i title="Dá para fazer ' + runs + ' vezes por reset">' + runs + '×</i>' : '') + '</span>';
   const seller = (s) => (s.venue === 'flea' ? 'Flea' : cap(s.trader) || 'Mercador');
-
-  function rowInner(r, pos) {
-    const b = r.barter;
-    const tags = (b.quest ? ' · <span class="tag">exige quest</span>' : '') +
-      (r.trust === 'low' ? ' · <span class="tag">preço duvidoso</span>' : '');
-    const cls = r.ready ? (r.profit > 0 ? 'up' : 'down') : '';
-    const flow = r.ready ? fmt(r.cost) + ' → ' + fmt(r.sale.gross) + ' no ' + seller(r.sale) : 'falta preço';
-    const reset = state.sort === 'perReset' && r.ready;
-    return '<span class="pos">' + pos + '</span>' +
-      '<span class="who">' + cell(r.out, b.out.count) + '<span><span class="name">' + esc(r.out.name) + '</span>' +
-      '<span class="sub">' + cap(b.trader) + ' LL' + b.level + tags + '</span><span class="sub m-line">' + flow + '</span></span></span>' +
-      '<span class="ing c-ing">' + r.parts.map((p) => cell(p.item, p.count, true)).join('') + '</span>' +
-      '<span class="num">' + fmt(r.cost) + '</span>' +
-      '<span class="num">' + (r.sale ? fmt(r.sale.gross) + '<span class="sub">' + seller(r.sale) + '</span>' : '–') + '</span>' +
-      '<span class="num small">' + (r.sale ? fmt(r.sale.fee) : '–') + '</span>' +
-      '<span class="num k"><span class="profit ' + cls + '">' + (r.ready ? sign(reset ? r.perReset : r.profit) : 'sem preço') + '</span>' +
-      (r.ready ? (reset ? '<span class="sub">em ' + Math.max(1, r.runs) + '×</span>' : '<span class="sub m-line">' + pct(r.roi) + '</span>') : '') + '</span>' +
-      '<span class="num">' + (r.ready ? pct(r.roi) : '–') + '</span>';
-  }
-
-  function paintList() {
-    const ids = order.slice(0, shown);
-    if (openId && !ids.includes(openId)) openId = null;
-    $('list').innerHTML = ids.length ? ids.map((id, i) =>
-      '<li data-li="' + id + '"' + (id === openId ? ' class="open"' : '') + '><button class="row" data-row="' + id + '" aria-expanded="' + (id === openId) + '">' +
-      rowInner(byId.get(id), i + 1) + '</button>' + (id === openId ? detail(byId.get(id)) : '') + '</li>').join('')
-      : '<li class="empty">' + (mine().profile.level < db.flea.minLevel
-        ? 'O Flea só abre no nível ' + db.flea.minLevel + '. Com o nível que você informou, não dá para comprar os ingredientes lá.'
-        : 'Nenhuma troca passa nesses filtros. Tente aumentar o dinheiro para investir ou desmarcar algum filtro.') + '</li>';
-    $('more').hidden = order.length <= shown;
-    if (openId) paintDetailNumbers();
-  }
-
-  // ---------- detalhe ----------
-  const WHY = {
-    few: 'tem poucos anúncios', unstable: 'está com o preço instável',
-    moved: 'mudou mais de 30% em 48h', old: 'não é conferido há mais de 12 horas',
+  const place = (s) => (s.station ? esc(db.stations[s.station].name) + ' ' + s.level : cap(s.trader) + ' LL' + s.level);
+  const ownIn = (r) => {
+    const o = mine().overrides;
+    return o.sell[r.src.id] != null || o.fee[r.src.id] != null || r.parts.some((p) => o.buy[p.item.id] != null);
   };
 
-  function detail(r) {
-    const o = mine().overrides, b = r.barter, v = o.venue[b.id] || 'auto';
-    const val = (x) => (x != null ? fmt(x) : '');
-    const seg = [['auto', 'O que render mais'], ['flea', 'Flea'], ['trader', 'Mercador']]
-      .filter((x) => x[0] !== 'flea' || r.canFlea)
-      .map((x) => '<button data-venue="' + x[0] + '" aria-pressed="' + (v === x[0]) + '">' + x[1] + '</button>').join('');
-    return '<div class="detail"><div><h3>O que comprar</h3>' +
-      r.parts.map((p, i) => '<div class="buy">' + cell(p.item, p.count, true) +
-        '<span>' + esc(p.item.name) + '<span class="sub" data-src="' + i + '"></span></span>' +
-        '<input class="money" data-buy="' + p.item.id + '" value="' + val(o.buy[p.item.id]) + '" aria-label="Preço unitário de ' + esc(p.item.name) + '" autocomplete="off">' +
-        '<span class="t" data-tot="' + i + '"></span></div>').join('') +
-      '</div><div class="sell"><h3>Onde vender</h3><div class="seg">' + seg + '</div>' +
-      '<label class="f">Preço de venda' + (b.out.count > 1 ? ' (cada)' : '') + '<input class="money" data-sell value="' + val(o.sell[b.id]) + '" autocomplete="off"></label>' +
-      '<label class="f" data-feewrap>Taxa que o jogo mostrou<input class="money" data-fee value="' + val(o.fee[b.id]) + '" autocomplete="off"></label>' +
-      '<dl class="res" aria-live="polite"></dl><ul class="notes"></ul>' +
-      '<div class="links"><button class="link" data-reset>Voltar aos preços de mercado</button>' +
-      '<a href="https://tarkov.dev/item/' + encodeURIComponent(r.out.slug) + '" target="_blank" rel="noopener">Ver histórico do preço</a></div></div></div>';
+  function arrow(id) {
+    const m = moves[id];
+    if (!m) return '';
+    const up = m.d == null || m.d > 0;
+    const tip = (m.d == null ? 'Entrou na lista' : 'Era ' + (m.from + 1) + 'º') + ' ' + ago(m.at) + (m.why ? '. ' + m.why : '');
+    return '<span class="mv ' + (up ? 'up' : 'down') + '" title="' + esc(tip) + '">' + (up ? '▲' : '▼') + (m.d == null ? '' : Math.abs(m.d)) + '</span>';
   }
 
-  function paintDetailNumbers() {
-    const li = document.querySelector('[data-li="' + openId + '"]'), r = byId.get(openId);
-    if (!li || !r) return;
-    const o = mine().overrides;
-    r.parts.forEach((p, i) => {
-      const own = p.buy && p.buy.from === 'own', m = own ? p.buy.market : p.buy;
-      const where = m ? (m.from === 'flea' ? 'Flea' : cap(m.from)) : null;
-      const ch = m && m.from === 'flea' && Math.abs(p.item.change) >= 5 ? ', ' + (p.item.change > 0 ? 'subiu ' : 'caiu ') + Math.abs(Math.round(p.item.change)) + '% em 48h' : '';
-      li.querySelector('[data-src="' + i + '"]').textContent =
-        (own ? 'seu preço' + (m ? ' (' + where + ': ' + fmt(m.unit) + ')' : '') : where ? where + ch : 'sem preço, digite o seu') + (p.minLevel ? ', nível ' + p.minLevel + '+' : '');
-      li.querySelector('[data-tot="' + i + '"]').textContent = fmt(p.total);
-      const inp = li.querySelector('[data-buy="' + p.item.id + '"]');
-      inp.placeholder = m ? fmt(m.unit) : 'digite';
-      inp.classList.toggle('own', !!own);
+  function columns() {
+    if (using()) return ['Ingredientes', 'Fazer', 'Comprar', 'Tempo', 'Qtd.', 'Economia'];
+    if (crafts()) return ['Ingredientes', 'Custo', 'Venda', 'Tempo', 'Lucro', +state.away ? 'Lucro' : 'Lucro por hora'].map((x, i) => (i === 4 && +state.away ? 'Por hora' : x));
+    return ['Ingredientes', 'Custo', 'Venda', 'Taxa', 'Retorno', state.sort === 'perReset' ? 'Lucro por reset' : 'Lucro'];
+  }
+
+  function rowHtml(r, i, max) {
+    const s = r.src, u = using() && r.use, item = u ? r.use.item : r.out, n = u ? r.use.count : s.out.count;
+    const tags = (s.quest ? ' <span class="tag">quest</span>' : '') + (s.edition ? ' <span class="tag">edição EOD</span>' : '') +
+      (!u && r.trust === 'low' ? ' <span class="tag">preço duvidoso</span>' : '') +
+      (ownIn(r) ? ' <span class="own">preço seu</span>' : '') + (mine().stars[s.id] ? ' <span class="own">★</span>' : '');
+    let a, b, c, d, main, sub = '', val;
+    if (u) {
+      val = r.use.save;
+      a = fmt(r.use.make) + (n > 1 ? '<span class="sub">cada</span>' : '');
+      b = r.use.buy ? fmt(r.use.buy.unit) : '–';
+      c = span(r.hours); d = qty(n);
+      main = val == null ? '–' : sign(val);
+    } else {
+      const k = crafts() ? (+state.away ? 'profit' : 'perHour') : state.sort === 'perReset' ? 'perReset' : 'profit';
+      val = r.ready ? r[k] : null;
+      a = fmt(r.cost);
+      b = r.sale ? fmt(r.sale.gross) + '<span class="sub">' + seller(r.sale) + '</span>' : '–';
+      c = crafts() ? span(r.hours) : r.sale ? fmt(r.sale.fee) : '–';
+      d = !r.ready ? '–' : crafts() ? sign(k === 'profit' ? r.perHour : r.profit) : pct(r.roi);
+      main = r.ready ? sign(val) : 'sem preço';
+      sub = !r.ready ? '' : crafts() ? span(r.hours) : pct(r.roi);
+    }
+    const tone = val == null ? '' : val > 0 ? 'up' : 'down';
+    const flow = u ? 'fazer ' + fmt(r.use.make) + (r.use.buy ? ', comprar ' + fmt(r.use.buy.unit) : '') : r.ready ? fmt(r.cost) + ' → ' + fmt(r.sale.gross) : 'falta preço';
+    return '<span><span class="mvs">' + arrow(s.id) + '</span><span class="pos">' + (i + 1) + '</span></span>' +
+      '<span class="who">' + cell(item, n, '', s.station ? 0 : s.limit) + '<span><span class="name">' + esc(item.name) + '</span>' +
+      '<span class="sub">' + place(s) + (u && r.use.dup ? ', junto com o ' + esc(r.out.short || r.out.name) : '') + tags + '</span><span class="sub flow">' + flow + '</span></span></span>' +
+      '<span class="ing c-ing n">' + r.parts.map((p) => '<span>' + cell(p.item, p.count, 's') + '<em>' + esc(p.item.short || p.item.name) + '</em></span>').join('') + '</span>' +
+      '<span class="n">' + a + '</span><span class="n">' + b + '</span><span class="n quiet c-t">' + c + '</span><span class="n c-x">' + d + '</span>' +
+      '<span><span class="profit ' + tone + '">' + main + '</span>' +
+      (val > 0 && max > 0 ? '<span class="meter up" style="--w:' + Math.max(3, Math.round((val / max) * 100)) + '%"></span>' : '') +
+      '<span class="sub flow">' + sub + '</span></span>';
+  }
+
+  const rows = new Map(); // id -> li, reaproveitado para poder animar
+  const calm = matchMedia('(prefers-reduced-motion:reduce)');
+
+  function paintList(still) {
+    const list = $('list'), ids = order.slice(0, shown);
+    if (openId && order.includes(openId) && !ids.includes(openId)) ids.push(openId);
+    const before = new Map();
+    for (const [id, li] of rows) before.set(id, li.getBoundingClientRect().top);
+    const key = using() ? null : crafts() ? (+state.away ? 'profit' : 'perHour') : state.sort === 'perReset' ? 'perReset' : 'profit';
+    const max = Math.max(0, ...ids.map((id) => { const r = res.get(id); return (using() ? r.use && r.use.save : r.ready ? r[key] : 0) || 0; }));
+    if (!still) $('head').innerHTML = '<span></span><span>' + (crafts() ? 'Craft' : 'Troca') + '</span>' + columns().map((c, i) => '<span class="' + (i === 0 ? 'c-ing' : i === 4 ? 'c-x' : i === 3 ? 'c-t' : '') + '">' + c + '</span>').join('');
+    $('head').hidden = !ids.length;
+
+    const want = [];
+    ids.forEach((id) => {
+      let li = rows.get(id);
+      if (!li) {
+        li = document.createElement('li');
+        li.innerHTML = '<button class="row" data-row="' + id + '"></button>';
+        rows.set(id, li);
+      }
+      const r = res.get(id), html = rowHtml(r, order.indexOf(id), max), btn = li.firstChild;
+      if (li._html !== html) {
+        btn.innerHTML = html;
+        const v = using() ? r.use && r.use.save : r.profit;
+        if (li._html && li._v != null && v != null && li._v !== v && li._tab === key) flash(btn, v > li._v);
+        li._html = html; li._v = v; li._tab = key;
+      }
+      li.className = id === openId ? 'on' : '';
+      btn.setAttribute(wide.matches ? 'aria-pressed' : 'aria-expanded', id === openId);
+      btn.removeAttribute(wide.matches ? 'aria-expanded' : 'aria-pressed');
+      if (titles[id]) {
+        const t = document.createElement('li');
+        t.className = 'title';
+        t.innerHTML = titles[id][0] + (titles[id][1] ? '<small>' + titles[id][1] + '</small>' : '');
+        want.push(t);
+      }
+      want.push(li);
     });
-    const s = r.sale, sell = li.querySelector('[data-sell]'), fee = li.querySelector('[data-fee]');
-    sell.placeholder = s && s.market ? fmt(s.market) : 'digite';
-    sell.classList.toggle('own', o.sell[openId] != null);
-    fee.placeholder = s ? fmt(s.estFee) : '–';
-    fee.classList.toggle('own', o.fee[openId] != null);
-    li.querySelector('[data-feewrap]').hidden = !!s && s.venue !== 'flea';
+    if (still) return;
+    for (const id of [...rows.keys()]) if (!ids.includes(id)) rows.delete(id);
+    if (!ids.length) {
+      const e = document.createElement('li');
+      e.className = 'empty';
+      e.textContent = mine().profile.level < db.flea.minLevel
+        ? 'O Flea só abre no nível ' + db.flea.minLevel + '. Com o nível do seu perfil, não dá para comprar os ingredientes lá.'
+        : 'Nada passa nesses filtros. Tente desligar algum deles.';
+      want.push(e);
+    }
+    list.replaceChildren(...want);
+    $('more').hidden = order.length <= shown;
+    if (calm.matches) return;
+    for (const [id, li] of rows) {
+      const was = before.get(id);
+      if (was == null) continue;
+      const dy = was - li.getBoundingClientRect().top;
+      if (Math.abs(dy) > 2 && Math.abs(dy) < 3000) li.animate([{ transform: 'translateY(' + dy + 'px)' }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    }
+  }
+  function flash(el, up) {
+    const c = up ? 'flash-up' : 'flash-down';
+    el.classList.remove('flash-up', 'flash-down');
+    void el.offsetWidth;
+    el.classList.add(c);
+  }
 
-    const line = (a, b, c) => '<div' + (c ? ' class="' + c + '"' : '') + '><dt>' + a + '</dt><dd>' + b + '</dd></div>';
-    const each = r.barter.out.count > 1 ? ' cada' : '';
-    li.querySelector('.res').innerHTML = line('Custo total', fmt(r.cost) + ' ₽') +
-      line('Preço de empate', r.cost == null ? '–' : r.breakEven == null ? 'nenhum preço cobre a taxa' : fmt(r.breakEven) + ' ₽' + each) +
-      (r.ready ? line('Venda no ' + seller(s), fmt(s.gross) + ' ₽') +
-        (s.venue === 'flea' ? line(o.fee[openId] != null ? 'Taxa' : 'Taxa estimada', fmt(s.fee) + ' ₽') : '') +
-        line(r.profit > 0 ? 'Lucro' : r.profit < 0 ? 'Prejuízo' : 'Empate', sign(r.profit) + ' ₽ (' + pct(r.roi) + ')', 'big ' + (r.profit > 0 ? 'up' : 'down')) : '');
+  // ---------- detalhes ----------
+  const WHY = { few: 'tem poucos anúncios', unstable: 'está longe da média de 24h, pode ser um anúncio isolado', moved: 'mudou mais de 30% em 48h', old: 'não é lido há mais de 12 horas' };
+  const wide = matchMedia('(min-width:1100px)');
+  let detail = null, times = 1;
+  const weeks = {};
+  const typing = () => document.activeElement && document.activeElement.classList.contains('money');
 
-    const notes = [];
+  const field = (attr, label) => '<span class="in"><button class="undo" data-undo="' + attr + '" title="Voltar ao preço de mercado" aria-label="Voltar ao preço de mercado: ' + esc(label) + '" hidden>↺</button>' +
+    '<input class="money" data-f="' + attr + '" aria-label="' + esc(label) + '" inputmode="decimal" autocomplete="off"></span>';
+
+  function paintDetail() {
+    const r = res.get(openId);
+    if (!r) { if (detail) detail.remove(); detail = null; $('side').innerHTML = ''; return; }
+    const stamp = openId + state.tab + state.craftView + state.lang;
+    if (!detail || detail._stamp !== stamp) {
+      if (detail) detail.remove();
+      times = 1;
+      detail = document.createElement('div');
+      detail.className = 'detail';
+      detail._stamp = stamp;
+      const s = r.src;
+      detail.innerHTML =
+        '<div class="dhead">' + cell(r.out, s.out.count, 'l', s.station ? 0 : s.limit) + '<div><h2>' + esc(r.out.name) + '</h2><span class="sub">' + place(s) +
+        (s.station ? ', ' + span(r.hours) : ', limite de ' + plural(s.limit, 'troca', 'trocas') + ' por reset') + '</span></div></div>' +
+        '<div class="score"><strong></strong><span></span></div>' +
+        '<div class="acts">' + (!s.station && s.limit > 1 ? '<span class="step"><button data-step="-1" aria-label="Uma a menos">−</button><output></output><button data-step="1" aria-label="Uma a mais">+</button></span>' : '') +
+        '<button class="btn main" data-done>Marcar como feita</button><button class="btn" data-star></button></div>' +
+        '<div class="cols"><div><h3>O que comprar</h3>' + r.parts.map((p, i) => '<div class="buy" data-i="' + i + '"><span data-ic></span><span>' + esc(p.item.name) + '<span class="sub" data-src></span></span>' +
+          (p.pay ? field('buy:' + p.item.id, 'Preço de ' + p.item.name) : '<span class="sub">volta no craft</span>') + '<span class="t"><span data-max></span><b data-tot></b></span></div>').join('') +
+        (r.tools.length ? '<h3>Ferramentas</h3><p class="sub">Voltam no fim do craft: ' + r.tools.map((t) => esc(t.item.name)).join(', ') + '.</p>' : '') +
+        '</div><div><h3>Onde vender</h3><div class="seg" data-venues>' + [['auto', 'O que render mais'], ['flea', 'Flea'], ['trader', 'Mercador']].filter((x) => x[0] !== 'flea' || r.canFlea)
+          .map((x) => '<button data-venue="' + x[0] + '">' + x[1] + '</button>').join('') + '</div>' +
+        '<div class="f"><span>Preço de venda' + (s.out.count > 1 ? ' de cada' : '') + '<small data-sellage></small></span>' + field('sell', 'Preço de venda') + '</div>' +
+        '<div class="f" data-feewrap><span>Taxa que o jogo mostrou</span>' + field('fee', 'Taxa que o jogo mostrou') + '</div>' +
+        '<dl class="res"></dl></div></div><ul class="notes"></ul><p class="acts"><a href="https://tarkov.dev/item/' + encodeURIComponent(r.out.slug) + '" target="_blank" rel="noopener">Ver ' + esc(r.out.short || 'item') + ' no tarkov.dev</a></p>';
+      fillInputs();
+      if (wide.matches) $('side').scrollTop = 0;
+      loadWeek(r.out);
+    }
+    const home = wide.matches ? $('side') : rows.get(openId);
+    if (home && detail.parentNode !== home) home.appendChild(detail);
+    paintNumbersOf(r);
+  }
+
+  const slot = (f) => { const o = mine().overrides, a = f.split(':'); return a[0] === 'buy' ? [o.buy, a[1]] : [o[a[0]], openId]; };
+  function fillInputs() {
+    if (!detail) return;
+    for (const i of detail.querySelectorAll('.money')) {
+      if (i === document.activeElement) continue;
+      const [m, k] = slot(i.dataset.f);
+      i.value = inText(m[k]);
+    }
+  }
+
+  function paintNumbersOf(r) {
+    const s = r.src, o = mine().overrides, g = (q) => detail.querySelector(q), sale = r.sale;
+    const t = times;
+    // resultado
+    const box = g('.score'), u = using() && r.use;
+    let big, small, tone;
+    if (u) {
+      tone = r.use.save == null ? '' : r.use.save > 0 ? 'up' : 'down';
+      big = fmt(r.use.make) + ' ₽';
+      small = 'custa cada ' + esc(r.use.item.short || r.use.item.name) + (r.use.dup ? ' a mais, vendendo o colete' : '') + (r.use.buy ? '. Comprar custa ' + fmt(r.use.buy.unit) + ' ₽.' : '. Não dá para comprar.');
+    } else if (!r.ready) { tone = ''; big = 'Falta preço'; small = 'Digite o valor do que está sem preço.'; }
+    else {
+      tone = r.profit > 0 ? 'up' : 'down';
+      big = sign(r.profit * t) + ' ₽';
+      small = (r.profit > 0 ? 'de lucro, ' : 'de prejuízo, ') + pct(r.roi) + ' de retorno' + (s.station ? ', ' + sign(r.perHour) + ' ₽ por hora' : '') + (t > 1 ? ', fazendo ' + t + ' vezes' : '');
+    }
+    box.className = 'score ' + tone;
+    box.firstChild.textContent = big; box.lastChild.innerHTML = small;
+    if (g('.step')) {
+      g('output').textContent = plural(t, 'vez', 'vezes');
+      g('[data-step="-1"]').disabled = t <= 1; g('[data-step="1"]').disabled = t >= s.limit;
+    }
+    const star = mine().stars[s.id];
+    g('[data-star]').textContent = star ? '★ Acompanhando' : '☆ Acompanhar';
+    g('[data-star]').title = 'Avisa quando o lucro mudar bastante, com esta página aberta';
+    g('[data-star]').setAttribute('aria-pressed', !!star);
+    g('[data-done]').disabled = !r.ready;
+
+    // compra
+    r.parts.forEach((p, i) => {
+      const el = g('[data-i="' + i + '"]'), own = p.buy && p.buy.from === 'own', m = p.buy && p.buy.market;
+      const ic = cell(p.item, p.count * t, 's');
+      if (el._ic !== ic) { el.querySelector('[data-ic]').innerHTML = ic; el._ic = ic; }
+      let txt = '', old = false;
+      if (m && m.from === 'flea') {
+        txt = 'Flea' + (own ? ' ' + fmt(m.unit) : '') + (p.item.scan ? ', lido ' + ago(p.item.scan) : '');
+        old = p.item.scan && Date.now() - p.item.scan > 3 * HOUR;
+      } else if (m && m.from === 'barter') {
+        txt = 'Troca no ' + cap(m.barter.trader) + ' LL' + m.barter.level + ': ' + m.barter.req.map((q) => qty(q.count) + '× ' + (db.items[q.item].short || db.items[q.item].name)).join(' + ');
+      } else if (m) txt = cap(m.from) + (own ? ' ' + fmt(m.unit) : '');
+      else txt = own || !p.pay ? '' : 'sem preço, digite o seu';
+      if (p.minLevel) txt += (txt ? ', ' : '') + 'nível ' + p.minLevel + '+';
+      const src = el.querySelector('[data-src]');
+      src.innerHTML = (own ? '<span class="own">seu preço: ' + fmt(p.buy.unit) + '</span>' + (txt ? ', ' : '') : '') + '<span class="' + (old && !own ? 'tag' : '') + '">' + esc(txt) + '</span>';
+      const mx = el.querySelector('[data-max]');
+      mx.textContent = u || p.max == null ? '' : p.max > 0 ? 'Pague até ' + fmt(p.max) : 'Não compensa por nenhum preço';
+      mx.className = !u && p.max != null && p.buy && p.buy.unit > p.max ? 'down' : '';
+      el.querySelector('[data-tot]').textContent = !p.pay ? '' : p.total == null ? '–' : fmt(p.total * t) + ' ₽';
+      const inp = el.querySelector('.money');
+      if (inp) inp.placeholder = m ? fmt(m.unit) : 'digite';
+    });
+
+    // venda
+    const v = o.venue[openId] || 'auto';
+    for (const b of g('[data-venues]').children) b.setAttribute('aria-pressed', b.dataset.venue === v);
+    const sell = g('[data-f=sell]'), fee = g('[data-f=fee]');
+    sell.placeholder = sale && sale.market ? fmt(sale.market) : 'digite';
+    fee.placeholder = sale ? fmt(sale.estFee) : '–';
+    g('[data-sellage]').innerHTML = o.sell[openId] != null ? '<span class="own">seu preço: ' + fmt(o.sell[openId]) + '</span>' : sale && sale.venue === 'flea' && r.out.scan ? 'Flea, lido ' + ago(r.out.scan) : sale ? seller(sale) : '';
+    g('[data-feewrap]').hidden = !!sale && sale.venue !== 'flea';
+    for (const b of detail.querySelectorAll('.undo')) {
+      const [m, k] = slot(b.dataset.undo), on = m[k] != null;
+      b.hidden = !on; b.nextElementSibling.classList.toggle('own', on);
+    }
+    const line = (a, b) => '<div><dt>' + a + '</dt><dd>' + b + '</dd></div>';
+    g('.res').innerHTML = line('Custo total', r.cost == null ? '–' : fmt(r.cost * t) + ' ₽') +
+      (sale ? line('Venda no ' + seller(sale), fmt(sale.gross * t) + ' ₽') + (sale.venue === 'flea' ? line(o.fee[openId] != null ? 'Taxa' : 'Taxa estimada', fmt(sale.fee * t) + ' ₽') : '') : '') +
+      r.extras.map((e) => line('Sobra ' + qty(e.count) + '× ' + esc(e.item.short || e.item.name) + (e.sale ? ' (' + seller(e.sale) + ')' : ''), e.sale ? fmt(e.sale.net) + ' ₽' : 'sem preço')).join('') +
+      line('Preço de empate', r.cost == null ? '–' : r.breakEven == null ? 'nenhum preço cobre a taxa' : fmt(r.breakEven) + ' ₽' + (s.out.count > 1 ? ' cada' : ''));
+
+    // observações
+    const notes = [], mv = moves[openId];
+    if (mv) notes.push((mv.d == null ? 'Entrou na lista' : 'Era ' + (mv.from + 1) + 'º ' + ago(mv.at)) + (mv.why ? '. ' + mv.why : '') + '.');
     if (r.ready) {
-      const alt = s.venue === 'flea' ? r.trader : r.flea;
-      if (alt) notes.push('Vendendo no ' + seller(alt) + ', o resultado seria ' + sign(alt.net - r.cost) + ' ₽.');
+      const alt = sale.venue === 'flea' ? r.trader : r.flea;
+      if (alt) notes.push('Vendendo no ' + seller(alt) + ', o resultado seria ' + sign((alt.net + r.bonus - r.cost) * t) + ' ₽.');
       if (!r.canFlea) notes.push(r.out.noFlea ? 'Este item não pode ser vendido no Flea.' : 'No seu nível, este item ainda não pode ser vendido no Flea.');
-      const lim = r.barter.limit;
-      notes.push('Limite de ' + lim + (lim === 1 ? ' troca' : ' trocas') + ' por reset' + (r.runs > 1 ? '. Fazendo ' + r.runs + ': ' + sign(r.profit * r.runs) + ' ₽.' : '.'));
-      if (s.venue === 'flea' && r.out.offers) notes.push(r.out.offers + ' anúncios deste item na última leitura.');
+      if (sale.venue === 'flea' && r.out.offers) notes.push(plural(r.out.offers, 'anúncio', 'anúncios') + ' deste item na última leitura.');
+      const w = weeks[r.out.id + state.mode];
+      if (w) notes.push('Nos últimos 7 dias, o preço médio ficou entre ' + fmt(w.min) + ' e ' + fmt(w.max) + ' ₽.');
       for (const i of r.issues) notes.push('!' + i.item.name + ' ' + WHY[i.kind] + '.');
     }
-    if (r.barter.quest) notes.push('!Exige a quest ' + r.barter.quest + '.');
-    li.querySelector('.notes').innerHTML = notes.map((n) => (n[0] === '!' ? '<li class="w">' + esc(n.slice(1)) : '<li>' + esc(n)) + '</li>').join('');
+    if (r.parts.some((p) => p.reuse)) notes.push('Você precisa ter ' + r.parts.filter((p) => p.reuse).map((p) => qty(p.reuse) + '× ' + p.item.name).join(' e ') + ' para começar. Volta dentro do colete, por isso não entra no custo.');
+    if (s.quest) notes.push('!' + (s.quest === 'com item de quest' ? 'Este craft usa item de quest.' : 'Exige a quest ' + s.quest + '.'));
+    if (s.edition) notes.push('!Só para contas Edge of Darkness.');
+    g('.notes').innerHTML = notes.map((n) => (n[0] === '!' ? '<li class="w">' + esc(n.slice(1)) : '<li>' + esc(n)) + '</li>').join('');
   }
 
-  // ---------- mercadores e controles ----------
-  function paintTraders() {
-    const here = new Set(db.barters.map((b) => b.trader));
-    const names = ORDER.concat([...here].filter((t) => !ORDER.includes(t))).filter((t) => here.has(t));
-    const lv = mine().profile.traders;
-    $('traders').innerHTML = names.map((t) => {
-      const n = lv[t] || 0;
-      return '<label class="' + (n ? '' : 'off') + '"><img src="' + esc(db.pics[t]) + '" alt=""><span class="n">' + cap(t) + '</span>' +
-        '<select data-trader="' + t + '">' + [0, 1, 2, 3, 4].map((x) => '<option value="' + x + '"' + (x === n ? ' selected' : '') + '>' + (x ? 'LL' + x : 'Não tenho') + '</option>').join('') + '</select></label>';
+  async function loadWeek(item) {
+    const k = item.id + state.mode;
+    if (k in weeks || !item.avg) return;
+    weeks[k] = null;
+    try { weeks[k] = await Api.week(state.mode, item.id); } catch (e) { delete weeks[k]; return; }
+    const r = res.get(openId);
+    if (detail && r && r.out.id === item.id) paintNumbersOf(r);
+  }
+
+  // Atualiza os números sem mudar a ordem, enquanto a pessoa digita.
+  function paintNumbers() {
+    const c = ctx();
+    for (const id of order) res.set(id, Calc.evaluate(srcById.get(id), c));
+    paintList(true);
+    if (detail && res.get(openId)) paintNumbersOf(res.get(openId));
+  }
+
+  // Confirma uma edição: reordena e oferece desfazer se a posição mudou.
+  let undoPoint = null;
+  const mark = () => { if (!undoPoint) undoPoint = { ov: JSON.stringify(mine().overrides), pos: order.indexOf(openId), id: openId, mode: state.mode }; };
+  function commit(msg) {
+    const u = undoPoint;
+    undoPoint = null;
+    if (!u || JSON.stringify(mine().overrides) === u.ov) return;
+    save();
+    if (!wide.matches && !msg) { paintNumbers(); return; }
+    rebuild(); fillInputs();
+    const now = order.indexOf(u.id), r = res.get(u.id);
+    const text = msg || (r && now !== u.pos && now >= 0 && u.pos >= 0 ? r.out.name + ' foi de ' + (u.pos + 1) + 'º para ' + (now + 1) + 'º.' : '');
+    if (text) toast(text, 'Desfazer', () => { state.modes[u.mode].overrides = Object.assign(blankOv(), JSON.parse(u.ov)); save(); rebuild(); fillInputs(); });
+  }
+
+  function toast(text, act, fn, ms) {
+    const t = document.createElement('div');
+    t.className = 'toast';
+    t.innerHTML = '<span>' + esc(text) + '</span>' + (act ? '<button class="link">' + act + '</button>' : '');
+    if (act) t.lastChild.onclick = () => { t.remove(); fn(); };
+    $('toasts').append(t);
+    while ($('toasts').children.length > 3) $('toasts').firstChild.remove();
+    setTimeout(() => t.remove(), ms || 9000);
+  }
+
+  // ---------- acompanhadas ----------
+  function checkStars() {
+    const st = mine().stars, c = ctx();
+    let dirty = false;
+    for (const id of Object.keys(st)) {
+      const s = srcById.get(id);
+      if (!s) continue;
+      const r = Calc.evaluate(s, c);
+      if (!r.ready) continue;
+      const old = st[id].p, d = r.profit - old;
+      if (old == null) { st[id].p = r.profit; dirty = true; continue; }
+      if (r.profit > 0 === old > 0 && Math.abs(d) < Math.max(10000, Math.abs(old) * 0.15)) continue;
+      st[id].p = r.profit; dirty = true;
+      const msg = r.out.name + (s.station ? ' (craft)' : '') + ': lucro foi de ' + sign(old) + ' para ' + sign(r.profit) + ' ₽.';
+      toast(msg, 'Ver', () => { state.tab = s.station ? 'crafts' : 'trades'; if (s.station) state.craftView = 'sell'; openId = id; save(); rebuild(); }, 20000);
+      if (document.hidden && window.Notification && Notification.permission === 'granted') { try { new Notification('Mercado do Tarkov', { body: msg }); } catch (e) { /* alguns celulares não permitem */ } }
+    }
+    if (dirty) save();
+  }
+
+  // ---------- feitas ----------
+  function paintLog() {
+    const log = mine().log, gain = (e) => e.gross - e.fee - e.cost;
+    openId = null; rows.clear(); if (detail) { detail.remove(); detail = null; }
+    $('head').hidden = true; $('more').hidden = true; $('mineBar').hidden = true;
+    const sum = log.reduce((a, e) => a + gain(e), 0);
+    $('count').innerHTML = log.length ? '<span class="total ' + (sum >= 0 ? 'up' : 'down') + '">' + sign(sum) + ' ₽</span> em ' + plural(log.length, 'registro', 'registros') + '. Corrija a venda e a taxa quando o item vender.' : '';
+    $('list').innerHTML = log.length ? log.map((e, i) => '<li><div class="logrow" data-log="' + i + '">' + cell(e.item, e.count, '') +
+      '<span><span class="name">' + esc(e.item.name) + '</span><span class="sub">' + new Date(e.t).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + ', ' + esc(e.where) + '</span></span>' +
+      '<span class="lcost"><span class="sub">Custo</span>' + fmt(e.cost) + '</span>' +
+      '<label>Vendi por<input class="money" data-lf="gross" inputmode="decimal" value="' + inText(e.gross) + '"></label><label>Taxa<input class="money" data-lf="fee" inputmode="decimal" value="' + inText(e.fee) + '"></label>' +
+      '<span class="lres profit ' + (gain(e) >= 0 ? 'up' : 'down') + '">' + sign(gain(e)) + '</span><button class="link" data-del>Apagar</button></div></li>').join('')
+      : '<li class="empty">Nada registrado ainda. Abra uma troca ou um craft e clique em "Marcar como feita" para somar seu lucro real aqui.</li>';
+  }
+
+  // ---------- controles ----------
+  const HELP = {
+    low: 'Usa o menor anúncio da última leitura. É o mais próximo de agora, mas um anúncio isolado pode enganar.',
+    avg: 'Mais estável, mas demora a mostrar mudanças.',
+    safe: 'Entre a média e o mais recente, compra pelo mais caro e vende pelo mais barato.',
+  };
+  const press = (id, v) => { for (const b of $(id).children) b.setAttribute('aria-pressed', b.dataset.v === v); };
+  function paintControls() {
+    const p = mine().profile, view = state.tab === 'trades' ? 'trades' : state.craftView, log = state.tab === 'log';
+    press('tab', state.tab); press('sort', state.sort); press('craftView', state.craftView);
+    $('work').className = log ? 'solo' : '';
+    document.querySelector('.bar').hidden = log;
+    $('sort').hidden = view !== 'trades'; $('craftView').hidden = view === 'trades';
+    $('awayWrap').hidden = view !== 'sell'; $('kinds').hidden = view !== 'use';
+    for (const l of $('flags').children) l.hidden = !l.dataset.for.split(' ').includes(view);
+    for (const k of FLAGS) $(k).checked = state[k];
+    $('kinds').innerHTML || ($('kinds').innerHTML = Object.entries(KINDS).map(([k, n]) => '<label><input type="checkbox" data-kind="' + k + '"><span>' + n + '</span></label>').join(''));
+    for (const i of $('kinds').querySelectorAll('input')) i.checked = state.kinds.includes(i.dataset.kind);
+    $('away').value = state.away;
+    for (const k of ['level', 'intel', 'hideout', 'crafting']) if (document.activeElement !== $(k)) $(k).value = p[k];
+    $('hideoutWrap').hidden = p.intel < 3;
+    for (const k of ['mode', 'priceMode', 'lang']) $(k).value = state[k];
+    $('modeHelp').textContent = HELP[state.priceMode];
+    $('profileBtn').innerHTML = 'Perfil<span>: nível ' + p.level + ', ' + (state.mode === 'pve' ? 'PvE' : 'PvP') + '</span>';
+  }
+  function paintProfile() {
+    if ($('profile').contains(document.activeElement)) return;
+    const p = mine().profile, here = new Set(db.barters.map((b) => b.trader));
+    const opts = (n, max, f) => Array.from({ length: max + 1 }, (_, x) => '<option value="' + x + '"' + (x === n ? ' selected' : '') + '>' + (x ? f + x : 'não tenho') + '</option>').join('');
+    $('traders').innerHTML = TRADERS.filter((t) => here.has(t)).map((t) => '<label class="' + (p.traders[t] ? '' : 'off') + '"><img src="' + esc(db.pics[t]) + '" alt=""><span>' + cap(t) + '</span><select data-trader="' + t + '">' + opts(p.traders[t] || 0, 4, 'LL') + '</select></label>').join('');
+    $('stations').innerHTML = Object.entries(db.stations).map(([k, s]) => {
+      const n = p.stations[k] == null ? s.max : p.stations[k];
+      return '<label class="' + (n ? '' : 'off') + '"><span>' + esc(s.name) + '</span><select data-station="' + k + '">' + opts(n, s.max, 'nível ') + '</select></label>';
     }).join('');
   }
+  function changed() { save(); shown = PAGE; if (!wide.matches) openId = null; rebuild(); }
+  function openProfile(on) { $('profile').hidden = !on; $('profileBtn').setAttribute('aria-expanded', on); }
 
-  const HELP = {
-    safe: 'Entre a média de 24h e o menor anúncio, compra pelo mais caro e vende pelo mais barato. O lucro real tende a ser igual ou melhor.',
-    avg: 'Pode exagerar o lucro quando alguém anuncia muito caro.',
-    low: 'Mostra o momento, mas um anúncio isolado pode enganar.',
-  };
-  function paintControls() {
-    const p = mine().profile;
-    $('level').value = p.level; $('intel').value = p.intel; $('hideout').value = p.hideout;
-    $('hideoutWrap').hidden = p.intel < 3;
-    $('budget').value = p.budget ? fmt(p.budget) : '';
-    $('priceMode').value = state.priceMode; $('modeHelp').textContent = HELP[state.priceMode];
-    $('lang').value = state.lang;
-    for (const k of ['onlyProfit', 'hideQuest', 'hideLow']) $(k).checked = state[k];
-    for (const g of ['mode', 'sort']) for (const b of $(g).children) b.setAttribute('aria-pressed', b.dataset.v === state[g]);
-  }
-  function changed() { save(); paintControls(); openId = null; shown = PAGE; rebuild(); }
-
-  $('mode').onclick = (e) => { const v = e.target.dataset.v; if (v && v !== state.mode) { state.mode = v; save(); paintControls(); switchData(); } };
-  $('sort').onclick = (e) => { const v = e.target.dataset.v; if (v) { state.sort = v; changed(); } };
-  $('traders').onchange = (e) => {
-    const n = +e.target.value;
-    mine().profile.traders[e.target.dataset.trader] = n;
-    e.target.closest('label').className = n ? '' : 'off';
+  $('profileBtn').onclick = () => openProfile($('profile').hidden);
+  const segClick = (id) => { $(id).onclick = (e) => { const v = e.target.dataset.v; if (v && v !== state[id]) { state[id] = v; openId = null; if (id === 'tab') { rows.clear(); $('search').value = ''; } changed(); } }; };
+  ['tab', 'sort', 'craftView'].forEach(segClick);
+  $('away').onchange = (e) => { state.away = +e.target.value; openId = null; changed(); };
+  for (const k of FLAGS) $(k).onchange = (e) => { state[k] = e.target.checked; if (k === 'onlyStar' || k === 'bestStation') openId = null; changed(); };
+  $('kinds').onchange = (e) => {
+    const k = e.target.dataset.kind;
+    state.kinds = e.target.checked ? state.kinds.concat(k) : state.kinds.filter((x) => x !== k);
     changed();
   };
   const clamp = (v, a, b) => Math.min(b, Math.max(a, parseInt(v, 10) || a));
-  $('level').onchange = (e) => { mine().profile.level = clamp(e.target.value, 1, 79); changed(); };
-  $('hideout').onchange = (e) => { mine().profile.hideout = clamp(e.target.value, 0, 51); changed(); };
+  for (const [k, a, b] of [['level', 1, 79], ['hideout', 0, 51], ['crafting', 0, 51]]) $(k).onchange = (e) => { mine().profile[k] = clamp(e.target.value, a, b); e.target.value = mine().profile[k]; changed(); };
   $('intel').onchange = (e) => { mine().profile.intel = +e.target.value; changed(); };
-  $('budget').onchange = (e) => { mine().profile.budget = Calc.parseMoney(e.target.value) || 0; changed(); };
+  $('traders').onchange = (e) => { mine().profile.traders[e.target.dataset.trader] = +e.target.value; e.target.closest('label').className = +e.target.value ? '' : 'off'; changed(); };
+  $('stations').onchange = (e) => { mine().profile.stations[e.target.dataset.station] = +e.target.value; e.target.closest('label').className = +e.target.value ? '' : 'off'; changed(); };
   $('priceMode').onchange = (e) => { state.priceMode = e.target.value; changed(); };
-  $('lang').onchange = (e) => { state.lang = e.target.value; save(); switchData(); };
-  for (const k of ['onlyProfit', 'hideQuest', 'hideLow']) $(k).onchange = (e) => { state[k] = e.target.checked; changed(); };
+  for (const k of ['mode', 'lang']) $(k).onchange = (e) => { state[k] = e.target.value; save(); paintControls(); switchData(); };
   $('search').oninput = () => { openId = null; shown = PAGE; rebuild(); };
-  $('more').onclick = () => { shown += PAGE; paintList(); };
-  $('refresh').onclick = () => sync(false);
+  $('more').onclick = () => { shown += PAGE; paintList(); paintDetail(); };
+  $('refresh').onclick = () => sync();
+  $('clearAll').onclick = () => {
+    const o = mine().overrides, n = Object.keys(o.buy).length + Object.keys(o.sell).length + Object.keys(o.fee).length;
+    mark();
+    mine().overrides = Object.assign(blankOv(), { venue: o.venue });
+    commit(plural(n, 'valor seu apagado.', 'valores seus apagados.'));
+  };
 
-  $('list').onclick = (e) => {
+  document.addEventListener('click', (e) => {
     const row = e.target.closest('[data-row]');
     if (row) {
-      const id = row.dataset.row, closing = openId === id;
-      const top = row.getBoundingClientRect().top;
-      openId = closing ? null : id;
-      // Ao fechar, reordena com os valores que a pessoa digitou.
-      if (closing) rebuild(); else paintList();
-      const again = document.querySelector('[data-row="' + id + '"]');
-      if (again) { if (!closing) window.scrollBy(0, again.getBoundingClientRect().top - top); again.focus({ preventScroll: true }); }
+      const id = row.dataset.row, top = row.getBoundingClientRect().top;
+      openId = openId === id && !wide.matches ? null : id;
+      rebuild();
+      const again = rows.get(id);
+      if (again && !wide.matches) window.scrollBy(0, again.getBoundingClientRect().top - top);
       return;
     }
-    const v = e.target.dataset.venue, o = mine().overrides;
-    if (v) {
-      if (v === 'auto') delete o.venue[openId]; else o.venue[openId] = v;
-      for (const b of e.target.parentNode.children) b.setAttribute('aria-pressed', b === e.target);
-      save(); refreshList();
-    } else if ('reset' in e.target.dataset) {
-      for (const p of byId.get(openId).parts) delete o.buy[p.item.id];
-      delete o.sell[openId]; delete o.fee[openId]; delete o.venue[openId];
-      save(); refreshList(); paintList();
+    const b = e.target.closest('button');
+    if (!b) return;
+    const d = b.dataset, r = res.get(openId);
+    if ('del' in d) {
+      const i = +b.closest('[data-log]').dataset.log, log = mine().log, [gone] = log.splice(i, 1);
+      save(); paintLog();
+      toast(gone.item.name + ' apagado.', 'Desfazer', () => { log.splice(i, 0, gone); save(); if (state.tab === 'log') paintLog(); });
     }
-  };
-  $('list').oninput = (e) => {
-    const d = e.target.dataset, o = mine().overrides, n = Calc.parseMoney(e.target.value);
-    const put = (m, k) => { if (n == null) delete m[k]; else m[k] = n; };
-    if (d.buy) put(o.buy, d.buy); else if ('sell' in d) put(o.sell, openId); else if ('fee' in d) put(o.fee, openId); else return;
-    save(); refreshList();
-  };
-  $('list').addEventListener('focusout', (e) => {
-    if (!e.target.classList.contains('money')) return;
-    const n = Calc.parseMoney(e.target.value);
-    e.target.value = n == null ? '' : fmt(n);
+    if (!detail || !detail.contains(b) || !r) return;
+    if (d.undo) { mark(); const [m, k] = slot(d.undo); delete m[k]; commit(); fillInputs(); paintNumbers(); }
+    else if (d.venue) { mark(); if (d.venue === 'auto') delete mine().overrides.venue[openId]; else mine().overrides.venue[openId] = d.venue; commit(); }
+    else if (d.step) { times = Math.min(r.src.limit, Math.max(1, times + +d.step)); paintNumbersOf(r); }
+    else if ('star' in d) {
+      const st = mine().stars;
+      if (st[openId]) delete st[openId];
+      else { st[openId] = { p: r.ready ? r.profit : null }; if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); }
+      save(); paintNumbers();
+    } else if ('done' in d) {
+      const s = r.src, it = r.out;
+      mine().log.unshift({ t: Date.now(), item: { id: it.id, name: it.name, bg: it.bg }, count: s.out.count * times, where: s.station ? db.stations[s.station].name : cap(s.trader), cost: r.cost * times, gross: Math.round((r.sale.gross + r.bonus) * times), fee: r.sale.fee * times });
+      save();
+      toast(it.name + ' registrado em Feitas.', 'Ver', () => { state.tab = 'log'; save(); rebuild(); });
+    }
   });
+  document.addEventListener('focusin', (e) => { if (e.target.dataset.f) { mark(); e.target.select(); } });
+  document.addEventListener('input', (e) => {
+    const f = e.target.dataset.f;
+    if (!f) return;
+    mark();
+    const n = Calc.parseMoney(e.target.value), [m, k] = slot(f);
+    if (n == null) delete m[k]; else m[k] = n;
+    save(); paintNumbers();
+  });
+  document.addEventListener('change', (e) => {
+    const lf = e.target.dataset.lf;
+    if (!lf) return;
+    const i = +e.target.closest('[data-log]').dataset.log;
+    mine().log[i][lf] = Calc.parseMoney(e.target.value) || 0;
+    save(); paintLog();
+  });
+  document.addEventListener('focusout', (e) => {
+    if (!e.target.dataset.f || !detail || !detail.contains(e.target)) return;
+    const [m, k] = slot(e.target.dataset.f);
+    e.target.value = inText(m[k]);
+    // Espera o clique ou o próximo campo receber o foco antes de reordenar.
+    setTimeout(() => commit(), 0);
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.classList.contains('money')) e.target.blur(); });
+  wide.addEventListener('change', () => { if (db) rebuild(); });
 
+  // Remove a cópia de dados da versão 1.
+  for (const k of Object.keys(localStorage)) if (k.startsWith('flea.cache.v1.')) localStorage.removeItem(k);
   $('version').textContent = VERSION;
-  if (matchMedia('(max-width:960px)').matches) $('setup').open = false;
-  matchMedia('(max-width:960px)').addEventListener('change', (e) => { $('setup').open = !e.matches; });
+  if (state.fresh) { delete state.fresh; openProfile(true); }
   paintControls();
   switchData();
-  setInterval(() => { if (!busy) paintStatus(); }, 30e3);
-  setInterval(() => { if (!document.hidden && !busy) sync(false); }, PRICE_EVERY);
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && !busy && db && Date.now() - db.pricesAt > PRICE_EVERY * 2) sync(false);
-  });
+  setInterval(() => { if (!busy) paintStatus(); }, MIN);
+  setInterval(() => { if (!document.hidden || Object.keys(mine().stars).length) { if (!busy) sync(); } }, PRICE_EVERY);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && db && Date.now() - (db.syncedAt || 0) > PRICE_EVERY) sync(); });
 })();

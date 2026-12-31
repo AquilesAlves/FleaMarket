@@ -1,7 +1,7 @@
 {
   "name": "fleamarket",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "Ranking das trocas mais lucrativas de Escape from Tarkov",
+  "description": "Trocas e crafts mais lucrativos de Escape from Tarkov",
   "scripts": { "test": "node --test" }
 }

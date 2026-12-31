@@ -78,11 +78,53 @@ test('compra no mercador quando é mais barato e o nível permite', () => {
   const low = ctx(items); low.profile.traders.prapor = 2;
   assert.equal(C.evaluate(barter, low).cost, 500);
 });
-test('lê dinheiro do jeito que se escreve', () => {
-  assert.equal(C.parseMoney('1.250.000'), 1250000);
-  assert.equal(C.parseMoney('90k'), 90000);
-  assert.equal(C.parseMoney('1,5kk'), 1500000);
-  assert.equal(C.parseMoney('2m'), 2000000);
-  assert.equal(C.parseMoney(''), null);
-  assert.equal(C.parseMoney('abc'), null);
+test('35 digitado vale 35.000', () => {
+  const casos = { 35: 35000, '35,5': 35500, '35.5': 35500, 1495: 1495000, 9999: 9999000, 10000: 10000, 35000: 35000, '35.000': 35000,
+    '1.495.048': 1495048, '0,8': 800, '35k': 35000, '1,5kk': 1500000, '12m': 12000000, 0: 0 };
+  for (const [txt, n] of Object.entries(casos)) assert.equal(C.parseMoney(txt), n, txt);
+  for (const txt of ['', 'abc', '-5', null]) assert.equal(C.parseMoney(txt), null);
+});
+test('preço máximo do ingrediente zera o lucro', () => {
+  const items = { a: item({ id: 'a', avg: 100, low: 100 }), z: item({ id: 'z' }) };
+  const max = C.evaluate(barter, ctx(items)).parts[0].max;
+  assert.equal(max, 180);
+  const own = { buy: { a: max }, sell: {}, fee: {}, venue: {} };
+  assert.equal(C.evaluate(barter, ctx(items, { overrides: own })).profit, 0);
+});
+test('troca em cadeia só vale com a opção ligada, e nunca em círculo', () => {
+  const items = { a: item({ id: 'a', avg: 100, low: 100 }), z: item({ id: 'z' }), c: item({ id: 'c', avg: 20, low: 20 }) };
+  const via = { id: 'v', trader: 'prapor', level: 1, limit: 5, req: [{ item: 'c', count: 2 }], out: { item: 'a', count: 1 } };
+  const loop = { id: 'l', trader: 'prapor', level: 1, limit: 9, req: [{ item: 'a', count: 1 }], out: { item: 'a', count: 9 } };
+  const barterBy = { a: [via, loop] };
+  assert.equal(C.evaluate(barter, ctx(items, { barterBy })).cost, 500);
+  const r = C.evaluate(barter, ctx(items, { barterBy, chain: true }));
+  assert.equal(r.cost, 200);
+  assert.equal(r.parts[0].buy.from, 'barter');
+  via.limit = 4; // não dá para fazer as 5 que precisa
+  assert.equal(C.evaluate(barter, ctx(items, { barterBy, chain: true })).cost, 500);
+});
+test('craft: ferramenta não entra no custo e a skill encurta o tempo', () => {
+  const items = { a: item({ id: 'a', avg: 100, low: 100 }), t: item({ id: 't', avg: 9999, low: 9999 }), z: item({ id: 'z' }) };
+  const craft = { id: 'k', station: 'lavatory', level: 1, duration: 7200, req: [{ item: 'a', count: 1 }, { item: 't', count: 1, tool: true }], out: { item: 'z', count: 1 } };
+  const c = ctx(items);
+  let r = C.evaluate(craft, c);
+  assert.equal(r.cost, 100);
+  assert.equal(r.perHour, 400);
+  assert.equal(r.use.make, 100);
+  assert.equal(r.use.save, 900);
+  c.profile.crafting = 50;
+  r = C.evaluate(craft, c);
+  assert.equal(r.hours, 1.25);
+});
+test('craft que devolve placa a mais: a placa usada não é gasta e o ganho é a extra', () => {
+  const plate = item({ id: 'p', noFlea: true, avg: null, low: null, sell: [{ trader: 'prapor', price: 50 }] });
+  const items = { a: item({ id: 'a', avg: 500, low: 500 }), p: plate, z: item({ id: 'z' }) };
+  const craft = { id: 'k', station: 'lavatory', level: 1, duration: 3600, req: [{ item: 'a', count: 4 }, { item: 'p', count: 1 }], out: { item: 'z', count: 1 }, inside: [{ item: 'p', count: 2 }] };
+  const r = C.evaluate(craft, ctx(items));
+  assert.equal(r.ready, true); // placa sem preço não trava a conta
+  assert.equal(r.cost, 2000);
+  assert.equal(r.profit, 900 + 50 - 2000);
+  assert.equal(r.use.item.id, 'p');
+  assert.equal(r.use.make, 1100);
+  assert.equal(r.use.buy, null);
 });
