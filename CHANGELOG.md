@@ -1,5 +1,11 @@
 # Versões
 
+## 2.3.0
+
+- Dois temas novos no lugar do amarelo com verde: Gelo (grafite com azul) e Ferrugem (preto com vermelho queimado). O botão Tema, no topo, alterna entre eles.
+- Fonte nova no site todo: Oxanium.
+- Crafts: filtro por estação do esconderijo. Dá para marcar mais de uma.
+
 ## 2.2.1
 
 - O painel de detalhes abre e fecha deslizando, e a lista se ajusta junto.

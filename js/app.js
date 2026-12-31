@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const VERSION = '2.2.1';
+  const VERSION = '2.3.0';
   const KEY = 'flea.state.v1', CACHE = 'flea.cache.v2.';
   const PAGE = 60, MIN = 60e3, HOUR = 3600e3, PRICE_EVERY = 5 * MIN, FULL_EVERY = 3 * HOUR;
   const TRADERS = ['prapor', 'therapist', 'skier', 'peacekeeper', 'mechanic', 'ragman', 'jaeger', 'ref'];
@@ -30,9 +30,11 @@
     return m < 60 ? m + ' min' : Math.floor(m / 60) + 'h' + (m % 60 ? String(m % 60).padStart(2, '0') : '');
   }
 
+  const THEMES = { ice: 'Gelo', rust: 'Ferrugem' };
   const PATHS = {
     refresh: 'M20 5v5h-5M4 19v-5h5M19 10a7.5 7.5 0 0 0-13-3M5 14a7.5 7.5 0 0 0 13 3',
     user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 20c1-4 4-5.5 8-5.5s7 1.5 8 5.5',
+    paint: 'M12 21a9 9 0 1 1 9-9c0 3-2 4-4 4h-2a2 2 0 0 0-1.5 3.3c.8 1-.2 1.7-1.5 1.7M7.5 12v.1M10 7.5v.1M15 7.5v.1',
     text: 'M4 6h16M4 11h16M4 16h9', clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2',
     gain: 'M3 17l6-6 4 4 8-9M15 6h6v6', quest: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v6M12 16.5v.1',
     warn: 'M12 4 2.5 20h19zM12 10v4.5M12 17.3v.1', link: 'M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1',
@@ -54,8 +56,8 @@
   const state = load();
   function load() {
     const s = {
-      v: 2, brief: true, tab: 'trades', mode: 'regular', lang: 'en', priceMode: 'low', sort: 'profit', craftView: 'sell', away: 0,
-      kinds: ['gear', 'ammo', 'meds', 'food', 'guns'],
+      v: 2, brief: true, theme: 'ice', tab: 'trades', mode: 'regular', lang: 'en', priceMode: 'low', sort: 'profit', craftView: 'sell', away: 0,
+      kinds: ['gear', 'ammo', 'meds', 'food', 'guns'], where: [],
       onlyProfit: true, bestStation: false, hideQuest: false, hideLow: false, chain: false, onlyStar: false, modes: {},
     };
     try {
@@ -207,14 +209,20 @@
     return s.level <= (lv == null ? db.stations[s.station].max : lv);
   }
 
+  // Estações com algum craft liberado no perfil.
+  const benches = () => Object.keys(db.stations).filter((k) => db.crafts.some((s) => s.station === k && unlocked(s)))
+    .sort((a, b) => db.stations[a].name.localeCompare(db.stations[b].name));
+
   function compute(c) {
     const q = $('search').value.trim().toLowerCase(), away = +state.away;
     const out = { list: [], noPrice: 0, total: 0, winning: 0, map: new Map(), titles: {} };
+    const where = crafts() ? benches().filter((k) => state.where.includes(k)) : []; // vazio = todas
     for (const s of crafts() ? db.crafts : db.barters) {
       if (!unlocked(s)) continue;
       const r = Calc.evaluate(s, c);
       out.map.set(s.id, r);
       const pin = s.id === openId;
+      if (where.length && !pin && !where.includes(s.station)) continue;
       const names = [r.out, r.use && r.use.item].concat(r.parts.map((x) => x.item)).filter(Boolean);
       const hit = !q || names.some((i) => (i.name + ' ' + i.short).toLowerCase().includes(q));
       const ok = using() ? !!r.use : r.ready;
@@ -467,7 +475,7 @@
   }
   // Animação avulsa: toca uma vez e não repete quando a linha é redesenhada.
   function flash(el, up) {
-    if (!calm.matches) el.animate([{ backgroundColor: up ? '#66d58b4d' : '#ff7d6b4d' }, { backgroundColor: '#0000' }], { duration: 1100, easing: 'ease-out' });
+    if (!calm.matches) el.animate([{ backgroundColor: 'color-mix(in srgb,var(--' + (up ? 'up' : 'down') + ') 30%,transparent)' }, { backgroundColor: 'transparent' }], { duration: 1100, easing: 'ease-out' });
   }
 
   // ---------- detalhes ----------
@@ -740,6 +748,15 @@
     for (const k of FLAGS) $(k).checked = state[k];
     $('kinds').innerHTML || ($('kinds').innerHTML = Object.entries(KINDS).map(([k, n]) => '<label title="' + n + '"><input type="checkbox" data-kind="' + k + '"><span>' + icon(k) + '<em>' + n + '</em></span></label>').join(''));
     for (const i of $('kinds').querySelectorAll('input')) i.checked = state.kinds.includes(i.dataset.kind);
+    $('where').hidden = state.tab !== 'crafts' || !db;
+    if (!$('where').hidden) {
+      const list = benches(), on = list.filter((k) => state.where.includes(k)), key = list.join();
+      if ($('where').dataset.key !== key) {
+        $('where').dataset.key = key;
+        $('where').innerHTML = [['', 'Todas']].concat(list.map((k) => [k, db.stations[k].name])).map(([k, n]) => '<label><input type="checkbox" data-where="' + k + '"><span>' + esc(n) + '</span></label>').join('');
+      }
+      for (const i of $('where').querySelectorAll('input')) i.checked = i.dataset.where ? on.includes(i.dataset.where) : !on.length;
+    }
     $('away').value = state.away;
     for (const k of ['level', 'intel', 'hideout', 'crafting']) if (document.activeElement !== $(k)) $(k).value = p[k];
     $('hideoutWrap').hidden = p.intel < 3;
@@ -749,6 +766,9 @@ document.body.classList.toggle('brief', brief());
     const lab = (id, ic, txt) => { $(id).innerHTML = icon(ic) + ' ' + txt; };
     lab('refresh', 'refresh', 'Atualizar'); lab('profileBtn', 'user', 'Perfil');
     lab('dense', 'text', brief() ? 'Detalhado' : 'Resumido');
+    lab('theme', 'paint', 'Tema<span class="tname">: ' + THEMES[state.theme] + '</span>');
+    document.documentElement.dataset.theme = state.theme;
+    document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--panel').trim();
     // Cada tela mostra só o que ela usa.
     $('profileBtn').hidden = log;
     if (log) openProfile(false);
@@ -757,22 +777,34 @@ document.body.classList.toggle('brief', brief());
   function paintProfile() {
     if ($('profile').contains(document.activeElement)) return;
     const p = mine().profile, here = new Set(db.barters.map((b) => b.trader));
-    const opts = (n, max, f) => Array.from({ length: max + 1 }, (_, x) => '<option value="' + x + '"' + (x === n ? ' selected' : '') + '>' + (x ? f + x : 'não tenho') + '</option>').join('');
+    const opts = (n, max, f) => Array.from({ length: max + 1 }, (_, x) => '<option value="' + x + '"' + (x === n ? ' selected' : '') + '>' + (x ? f + x : 'Não') + '</option>').join('');
     $('traders').innerHTML = TRADERS.filter((t) => here.has(t)).map((t) => '<label class="' + (p.traders[t] ? '' : 'off') + '"><img src="' + esc(db.pics[t]) + '" alt=""><span>' + cap(t) + '</span><select data-trader="' + t + '">' + opts(p.traders[t] || 0, 4, 'LL') + '</select></label>').join('');
     $('stations').innerHTML = Object.entries(db.stations).filter(([k]) => k !== 'intelligence-center').map(([k, s]) => {
       const n = p.stations[k] == null ? s.max : p.stations[k];
-      return '<label class="' + (n ? '' : 'off') + '"><span>' + esc(s.name) + '</span><select data-station="' + k + '">' + opts(n, s.max, 'nível ') + '</select></label>';
+      return '<label class="' + (n ? '' : 'off') + '"><span>' + esc(s.name) + '</span><select data-station="' + k + '">' + opts(n, s.max, 'Nv ') + '</select></label>';
     }).join('');
   }
   function changed() { save(); shown = PAGE; if (!wide.matches) openId = null; rebuild(); }
   function openProfile(on) { $('profile').hidden = !on; $('profileBtn').setAttribute('aria-expanded', on); }
 
+  $('theme').onclick = () => {
+    state.theme = state.theme === 'ice' ? 'rust' : 'ice';
+    save();
+    // Troca as cores com uma passagem suave onde o navegador permite.
+    if (document.startViewTransition && !calm.matches) document.startViewTransition(paintControls); else paintControls();
+  };
   $('dense').onclick = () => { state.brief = !state.brief; save(); paintStatus(); rebuild(); };
   $('profileBtn').onclick = () => openProfile($('profile').hidden);
   const segClick = (id) => { $(id).onclick = (e) => { const v = e.target.dataset.v; if (v && v !== state[id]) { state[id] = v; openId = null; if (id === 'tab') { rows.clear(); $('search').value = ''; } changed(); } }; };
   ['tab', 'sort', 'craftView'].forEach(segClick);
   $('away').onchange = (e) => { state.away = +e.target.value; openId = null; changed(); };
   for (const k of FLAGS) $(k).onchange = (e) => { state[k] = e.target.checked; if (k === 'onlyStar' || k === 'bestStation') openId = null; changed(); };
+  $('where').onchange = (e) => {
+    const k = e.target.dataset.where;
+    state.where = !k ? [] : e.target.checked ? state.where.concat(k) : state.where.filter((x) => x !== k);
+    openId = null;
+    changed();
+  };
   $('kinds').onchange = (e) => {
     const k = e.target.dataset.kind;
     state.kinds = e.target.checked ? state.kinds.concat(k) : state.kinds.filter((x) => x !== k);

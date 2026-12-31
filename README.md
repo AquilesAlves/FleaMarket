@@ -58,4 +58,4 @@ npm test
 
 A cada versão, atualize `VERSION` em `js/app.js`, `package.json` e o [CHANGELOG](CHANGELOG.md).
 
-Fontes IBM Plex Sans Condensed e Barlow Condensed, licença OFL (pasta `fonts`). Projeto de fã, sem ligação com a Battlestate Games.
+Fonte Oxanium, licença OFL (pasta `fonts`). Projeto de fã, sem ligação com a Battlestate Games.
