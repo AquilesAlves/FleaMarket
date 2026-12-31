@@ -1,5 +1,10 @@
 # Versões
 
+## 2.0.1
+
+- Os detalhes só abrem ao clicar em uma linha e fecham no ×, com Esc ou clicando de novo na linha.
+- "Desfazer" também aparece quando um preço digitado tira a troca da lista.
+
 ## 2.0.0
 
 - Aba **Crafts**: para vender (lucro por hora, "volto em 8 horas", melhor de cada estação) e para usar (custo de fazer comparado ao de comprar).

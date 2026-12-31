@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const VERSION = '2.0.0';
+  const VERSION = '2.0.1';
   const KEY = 'flea.state.v1', CACHE = 'flea.cache.v2.';
   const PAGE = 60, MIN = 60e3, HOUR = 3600e3, PRICE_EVERY = 5 * MIN, FULL_EVERY = 3 * HOUR;
   const TRADERS = ['prapor', 'therapist', 'skier', 'peacekeeper', 'mechanic', 'ragman', 'jaeger', 'ref'];
@@ -230,7 +230,8 @@
         moves[id] = { d: o == null ? null : o - i, from: o, why: reason(old.map.get(id), res.get(id)), at: snap.at };
       });
     }
-    if (wide.matches && (!openId || !res.has(openId))) openId = order[0] || null;
+    if (!res.has(openId)) openId = null;
+    $('work').className = openId ? '' : 'solo';
     paintCount(now);
     paintList();
     paintDetail();
@@ -409,7 +410,7 @@
       detail._stamp = stamp;
       const s = r.src;
       detail.innerHTML =
-        '<div class="dhead">' + cell(r.out, s.out.count, 'l', s.station ? 0 : s.limit) + '<div><h2>' + esc(r.out.name) + '</h2><span class="sub">' + place(s) +
+        '<button class="close" data-close aria-label="Fechar detalhes" title="Fechar (Esc)">×</button><div class="dhead">' + cell(r.out, s.out.count, 'l', s.station ? 0 : s.limit) + '<div><h2>' + esc(r.out.name) + '</h2><span class="sub">' + place(s) +
         (s.station ? ', ' + span(r.hours) : ', limite de ' + plural(s.limit, 'troca', 'trocas') + ' por reset') + '</span></div></div>' +
         '<div class="score"><strong></strong><span></span></div>' +
         '<div class="acts">' + (!s.station && s.limit > 1 ? '<span class="step"><button data-step="-1" aria-label="Uma a menos">−</button><output></output><button data-step="1" aria-label="Uma a mais">+</button></span>' : '') +
@@ -549,15 +550,17 @@
   // Confirma uma edição: reordena e oferece desfazer se a posição mudou.
   let undoPoint = null;
   const mark = () => { if (!undoPoint) undoPoint = { ov: JSON.stringify(mine().overrides), pos: order.indexOf(openId), id: openId, mode: state.mode }; };
-  function commit(msg) {
+  function commit(msg, closing) {
     const u = undoPoint;
     undoPoint = null;
     if (!u || JSON.stringify(mine().overrides) === u.ov) return;
     save();
-    if (!wide.matches && !msg) { paintNumbers(); return; }
+    // Na tela estreita os detalhes ficam dentro da lista: só reordena ao fechar.
+    if (!wide.matches && !msg && !closing) { undoPoint = u; paintNumbers(); return; }
+    if (closing) openId = null;
     rebuild(); fillInputs();
     const now = order.indexOf(u.id), r = res.get(u.id);
-    const text = msg || (r && now !== u.pos && now >= 0 && u.pos >= 0 ? r.out.name + ' foi de ' + (u.pos + 1) + 'º para ' + (now + 1) + 'º.' : '');
+    const text = msg || (!r || now === u.pos || u.pos < 0 ? '' : r.out.name + (now < 0 ? ' saiu da lista com o seu preço.' : ' foi de ' + (u.pos + 1) + 'º para ' + (now + 1) + 'º.'));
     if (text) toast(text, 'Desfazer', () => { state.modes[u.mode].overrides = Object.assign(blankOv(), JSON.parse(u.ov)); save(); rebuild(); fillInputs(); });
   }
 
@@ -616,7 +619,7 @@
   function paintControls() {
     const p = mine().profile, view = state.tab === 'trades' ? 'trades' : state.craftView, log = state.tab === 'log';
     press('tab', state.tab); press('sort', state.sort); press('craftView', state.craftView);
-    $('work').className = log ? 'solo' : '';
+    if (log) $('work').className = 'solo';
     document.querySelector('.bar').hidden = log;
     $('sort').hidden = view !== 'trades'; $('craftView').hidden = view === 'trades';
     $('awayWrap').hidden = view !== 'sell'; $('kinds').hidden = view !== 'use';
@@ -674,11 +677,12 @@
   document.addEventListener('click', (e) => {
     const row = e.target.closest('[data-row]');
     if (row) {
-      const id = row.dataset.row, top = row.getBoundingClientRect().top;
-      openId = openId === id && !wide.matches ? null : id;
+      const id = row.dataset.row, was = openId, top = row.getBoundingClientRect().top;
+      commit('', true);
+      openId = was === id ? null : id;
       rebuild();
       const again = rows.get(id);
-      if (again && !wide.matches) window.scrollBy(0, again.getBoundingClientRect().top - top);
+      if (again) window.scrollBy(0, again.getBoundingClientRect().top - top);
       return;
     }
     const b = e.target.closest('button');
@@ -690,7 +694,8 @@
       toast(gone.item.name + ' apagado.', 'Desfazer', () => { log.splice(i, 0, gone); save(); if (state.tab === 'log') paintLog(); });
     }
     if (!detail || !detail.contains(b) || !r) return;
-    if (d.undo) { mark(); const [m, k] = slot(d.undo); delete m[k]; commit(); fillInputs(); paintNumbers(); }
+    if ('close' in d) closeDetail();
+    else if (d.undo) { mark(); const [m, k] = slot(d.undo); delete m[k]; commit(); fillInputs(); paintNumbers(); }
     else if (d.venue) { mark(); if (d.venue === 'auto') delete mine().overrides.venue[openId]; else mine().overrides.venue[openId] = d.venue; commit(); }
     else if (d.step) { times = Math.min(r.src.limit, Math.max(1, times + +d.step)); paintNumbersOf(r); }
     else if ('star' in d) {
@@ -705,6 +710,14 @@
       toast(it.name + ' registrado em Feitas.', 'Ver', () => { state.tab = 'log'; save(); rebuild(); });
     }
   });
+  function closeDetail() {
+    const id = openId;
+    commit('', true);
+    openId = null;
+    rebuild();
+    const li = rows.get(id);
+    if (li) li.firstChild.focus({ preventScroll: true });
+  }
   document.addEventListener('focusin', (e) => { if (e.target.dataset.f) { mark(); e.target.select(); } });
   document.addEventListener('input', (e) => {
     const f = e.target.dataset.f;
@@ -728,7 +741,9 @@
     // Espera o clique ou o próximo campo receber o foco antes de reordenar.
     setTimeout(() => commit(), 0);
   });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.classList.contains('money')) e.target.blur(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && openId && !(e.target.id === 'search' && e.target.value)) { closeDetail(); return; }
+    if (e.key === 'Enter' && e.target.classList.contains('money')) e.target.blur(); });
   wide.addEventListener('change', () => { if (db) rebuild(); });
 
   // Remove a cópia de dados da versão 1.
