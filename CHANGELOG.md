@@ -1,5 +1,9 @@
 # Versões
 
+## 2.4.1
+
+- Estações em ordem de uso no filtro de Crafts e no Perfil: Workbench, Lavatory, Medstation e as demais.
+
 ## 2.4.0
 
 - Botão Visual, no topo, com cores e fonte em um lugar só.

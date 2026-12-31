@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const VERSION = '2.4.0';
+  const VERSION = '2.4.1';
   const KEY = 'flea.state.v1', CACHE = 'flea.cache.v2.';
   const PAGE = 60, MIN = 60e3, HOUR = 3600e3, PRICE_EVERY = 5 * MIN, FULL_EVERY = 3 * HOUR;
   const TRADERS = ['prapor', 'therapist', 'skier', 'peacekeeper', 'mechanic', 'ragman', 'jaeger', 'ref'];
@@ -212,9 +212,14 @@
     return s.level <= (lv == null ? db.stations[s.station].max : lv);
   }
 
+  // Das mais usadas para as menos usadas. Estação nova na API entra no fim.
+  const BENCH_ORDER = ['workbench', 'lavatory', 'medstation', 'nutrition-unit', 'intelligence-center', 'water-collector', 'booze-generator', 'bitcoin-farm', 'christmas-tree'];
+  const benchRank = (k) => (BENCH_ORDER.indexOf(k) + 1) || 99;
+  const byBench = (a, b) => benchRank(a) - benchRank(b) || db.stations[a].name.localeCompare(db.stations[b].name);
+
   // Estações com algum craft liberado no perfil.
   const benches = () => Object.keys(db.stations).filter((k) => db.crafts.some((s) => s.station === k && unlocked(s)))
-    .sort((a, b) => db.stations[a].name.localeCompare(db.stations[b].name));
+    .sort(byBench);
 
   function compute(c) {
     const q = $('search').value.trim().toLowerCase(), away = +state.away;
@@ -784,7 +789,7 @@ document.body.classList.toggle('brief', brief());
     const p = mine().profile, here = new Set(db.barters.map((b) => b.trader));
     const opts = (n, max, f) => Array.from({ length: max + 1 }, (_, x) => '<option value="' + x + '"' + (x === n ? ' selected' : '') + '>' + (x ? f + x : 'Não') + '</option>').join('');
     $('traders').innerHTML = TRADERS.filter((t) => here.has(t)).map((t) => '<label class="' + (p.traders[t] ? '' : 'off') + '"><img src="' + esc(db.pics[t]) + '" alt=""><span>' + cap(t) + '</span><select data-trader="' + t + '">' + opts(p.traders[t] || 0, 4, 'LL') + '</select></label>').join('');
-    $('stations').innerHTML = Object.entries(db.stations).filter(([k]) => k !== 'intelligence-center').map(([k, s]) => {
+    $('stations').innerHTML = Object.entries(db.stations).filter(([k]) => k !== 'intelligence-center').sort((a, b) => byBench(a[0], b[0])).map(([k, s]) => {
       const n = p.stations[k] == null ? s.max : p.stations[k];
       return '<label class="' + (n ? '' : 'off') + '"><span>' + esc(s.name) + '</span><select data-station="' + k + '">' + opts(n, s.max, 'Nv ') + '</select></label>';
     }).join('');
