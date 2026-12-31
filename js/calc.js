@@ -245,5 +245,26 @@
     return Number.isFinite(n) ? Math.round(n) : null;
   }
 
-  return { fleaFee, breakEven, marketPrice, buyOption, evaluate, parseMoney, priceIssues };
+  // O maior intervalo entre resets visto na fonte foi de 4h40.
+  const MAX_RESET = 5 * 3600e3;
+
+  /** Quando a troca feita em t libera de novo. null = a fonte ainda não sabe o próximo reset. */
+  function resetAfter(t, reset) {
+    return reset > t ? Math.min(reset, t + MAX_RESET) : null;
+  }
+
+  /** Quantas vezes cada troca ou craft já foi feito e ainda não liberou: id -> { n, until }. */
+  function doneNow(log, now) {
+    const map = new Map();
+    for (const e of log) {
+      if (!e.id || (e.until ? e.until <= now : now - e.t > MAX_RESET)) continue;
+      const d = map.get(e.id) || { n: 0, until: 0 };
+      d.n += e.runs || 1;
+      d.until = !e.until || d.until == null ? null : Math.max(d.until, e.until);
+      map.set(e.id, d);
+    }
+    return map;
+  }
+
+  return { resetAfter, doneNow, fleaFee, breakEven, marketPrice, buyOption, evaluate, parseMoney, priceIssues };
 });

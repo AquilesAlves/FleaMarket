@@ -1,5 +1,11 @@
 # Versões
 
+## 2.2.0
+
+- Trocas feitas e crafts começados ficam apagados, com ✓ e o tempo que falta para liberar, e descem para o fim da lista.
+- Trocas que dá para repetir mostram quantas já foram feitas, como 1/2.
+- Botão Desmarcar, que também tira o registro de Feitas.
+
 ## 2.1.0
 
 - Modo **resumido** (padrão), com ícones no lugar de textos, e modo **detalhado**. O botão fica ao lado do Perfil. Passe o mouse em um ícone para ver o nome.

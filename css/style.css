@@ -157,6 +157,13 @@ main{container:list/inline-size;padding:18px 24px 40px;min-width:0}
 footer{margin-top:28px;color:var(--muted);font-size:15px}
 footer a:last-child{margin-left:12px;color:var(--muted)}
 
+/* já feitas: apagadas até liberar de novo */
+.made>.row>*{opacity:.45;transition:opacity .2s}
+.made>.row .cell img{filter:grayscale(1)}
+.made>.row:hover>*,.made>.row:focus-visible>*,.made.on>.row>*{opacity:.9}
+.cell i.ok{background:var(--up);padding:2px}
+.cell i.ok .i{display:block;width:15px;height:15px;stroke-width:3.5}
+
 /* detalhes */
 .detail{position:relative;container:detail/inline-size;padding:20px 24px 32px;animation:slide .25s var(--ease)}
 .close{position:absolute;right:16px;top:16px;z-index:1;width:40px;height:40px;background:var(--raised);border:1px solid var(--line2);border-radius:5px;font-size:26px;line-height:1;transition:border-color .15s,color .15s}

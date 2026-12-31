@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const VERSION = '2.1.0';
+  const VERSION = '2.2.0';
   const KEY = 'flea.state.v1', CACHE = 'flea.cache.v2.';
   const PAGE = 60, MIN = 60e3, HOUR = 3600e3, PRICE_EVERY = 5 * MIN, FULL_EVERY = 3 * HOUR;
   const TRADERS = ['prapor', 'therapist', 'skier', 'peacekeeper', 'mechanic', 'ragman', 'jaeger', 'ref'];
@@ -143,9 +143,21 @@
     busy = false;
     paintStatus();
     if (!db) { $('list').innerHTML = '<li class="empty">Não consegui baixar os dados do tarkov.dev. Verifique sua internet e clique em Atualizar.</li>'; return; }
+    settleResets();
     paintProfile();
     if (typing()) paintNumbers(); else rebuild();
     checkStars();
+  }
+
+  // Descobre a hora de voltar das trocas marcadas antes de a fonte saber o próximo reset.
+  function settleResets() {
+    let dirty = false;
+    for (const e of mine().log) {
+      if (!e.id || e.until || !e.trader) continue;
+      e.until = Calc.resetAfter(e.t, (db.resets || {})[e.trader] || 0);
+      if (e.until) dirty = true;
+    }
+    if (dirty) save();
   }
 
   function switchData() {
@@ -172,7 +184,7 @@
   }
 
   // ---------- cálculo ----------
-  let order = [], shown = PAGE, openId = null, moves = {}, res = new Map(), titles = {};
+  let done = new Map(), order = [], shown = PAGE, openId = null, moves = {}, res = new Map(), titles = {};
   const crafts = () => state.tab === 'crafts';
   const using = () => crafts() && state.craftView === 'use';
 
@@ -184,6 +196,9 @@
     }
     return { items, flea: db.flea, now: Date.now(), priceMode: state.priceMode, chain: state.chain, barterBy: by, fast: !!old, profile: mine().profile, overrides: mine().overrides };
   }
+
+  const full = (id) => { const d = done.get(id), s = srcById.get(id); return !!d && d.n >= ((s && !s.station && s.limit) || 1); };
+  const back = (d) => (d.until == null ? 'aguardando reset' : span(Math.max(1 / 60, (d.until - Date.now()) / HOUR)));
 
   function unlocked(s) {
     const p = mine().profile;
@@ -213,9 +228,9 @@
         if (!q && !state.kinds.includes(r.use.item.kind)) continue;
         if (!q && r.use.save != null && r.use.save <= 0 && !r.use.dup) continue;
       } else {
-        if (state.onlyProfit && !q && r.profit <= 0) continue;
-        if (state.hideLow && r.trust === 'low') continue;
-        if (crafts() && away && r.hours > away) continue;
+        if (state.onlyProfit && !q && r.profit <= 0 && !full(s.id)) continue;
+        if (state.hideLow && r.trust === 'low' && !full(s.id)) continue;
+        if (crafts() && away && r.hours > away && !full(s.id)) continue;
       }
       out.list.push(r);
     }
@@ -224,14 +239,19 @@
       : r.ready && r[k] != null ? r[k] : -Infinity);
     out.list.sort((a, b) => { const x = val(a), y = val(b); return x === y ? 0 : y > x ? 1 : -1; });
     if (crafts() && !using() && state.bestStation) {
-      const seen = new Set();
-      out.list = out.list.filter((r) => r.src.id === openId || (!seen.has(r.src.station) && seen.add(r.src.station)));
+      // Estação com craft rodando está ocupada: não sugere outro nela.
+      const seen = new Set(out.list.filter((r) => full(r.src.id)).map((r) => r.src.station));
+      out.list = out.list.filter((r) => r.src.id === openId || full(r.src.id) || (!seen.has(r.src.station) && seen.add(r.src.station)));
     }
+    // Feitas vão para o fim, para o topo mostrar o que ainda dá para fazer.
+    out.list = out.list.filter((r) => !full(r.src.id)).concat(out.list.filter((r) => full(r.src.id)));
+    const firstDone = out.list.find((r) => full(r.src.id));
     if (using()) {
-      const cheap = out.list.find((r) => r.use && r.use.save != null), only = out.list.find((r) => r.use && r.use.save == null);
+      const cheap = out.list.find((r) => !full(r.src.id) && r.use && r.use.save != null), only = out.list.find((r) => !full(r.src.id) && r.use && r.use.save == null);
       if (cheap) out.titles[cheap.src.id] = [brief() ? 'Mais barato fazer' : 'Sai mais barato fazer do que comprar', ''];
       if (only) out.titles[only.src.id] = ['Só fazendo', brief() ? '' : 'Você não consegue comprar no Flea nem direto com seus mercadores.'];
     }
+    if (firstDone) out.titles[firstDone.src.id] = [crafts() ? 'Em andamento' : 'Já feitas', ''];
     out.order = out.list.map((r) => r.src.id);
     return out;
   }
@@ -240,6 +260,7 @@
     paintControls();
     if (state.tab === 'log') return paintLog();
     if (!db) return;
+    done = Calc.doneNow(mine().log, Date.now());
     const now = compute(ctx());
     res = now.map; order = now.order; titles = now.titles; moves = {};
     const snap = db.snaps && db.snaps[0];
@@ -248,7 +269,7 @@
       const was = new Map(old.order.map((id, i) => [id, i]));
       order.forEach((id, i) => {
         const o = was.get(id);
-        if (o === i) return;
+        if (o === i || full(id)) return;
         moves[id] = { d: o == null ? null : o - i, from: o, why: reason(old.map.get(id), res.get(id)), at: snap.at };
       });
     }
@@ -286,10 +307,10 @@
   }
 
   // ---------- lista ----------
-  const cell = (i, n, size, runs) =>
+  const cell = (i, n, size, runs, made) =>
     '<span class="cell ' + (size || '') + ' bg-' + esc(i.bg || 'grey') + '" title="' + esc((n > 1 ? qty(n) + '× ' : '') + i.name) + '">' +
     '<img src="https://assets.tarkov.dev/' + i.id + (size === 'l' ? '-512' : '-icon') + '.webp" alt="" loading="lazy">' +
-    (n !== 1 ? '<b>' + qty(n) + '</b>' : '') + (runs > 1 ? '<i title="Dá para fazer ' + runs + ' vezes por reset">' + runs + '×</i>' : '') + '</span>';
+    (n !== 1 ? '<b>' + qty(n) + '</b>' : '') + (made && made >= (runs || 1) ? '<i class="ok">' + icon('check') + '</i>' : made ? '<i title="Feitas ' + made + ' de ' + runs + '">' + made + '/' + runs + '</i>' : runs > 1 ? '<i title="Dá para fazer ' + runs + ' vezes por reset">' + runs + '×</i>' : '') + '</span>';
   const seller = (s) => (s.venue === 'flea' ? 'Flea' : cap(s.trader) || 'Mercador');
   const face = (t) => '<img class="face" src="' + esc(db.pics[t]) + '" alt="' + cap(t) + '" title="' + cap(t) + '">';
   const spot = (s) => (s.station || !brief() ? place(s) : face(s.trader) + ' LL' + s.level);
@@ -316,7 +337,8 @@
   function rowHtml(r, i, max) {
     const s = r.src, u = using() && r.use, item = u ? r.use.item : r.out, n = u ? r.use.count : s.out.count;
     const tag = (on, cls, ic, short, tip) => (on ? ' <span class="' + cls + '">' + (brief() ? icon(ic, tip) : short) + '</span>' : '');
-    const tags = tag(s.quest, 'tag', 'quest', 'quest', 'Exige quest') + (s.edition ? ' <span class="tag">EOD</span>' : '') +
+    const dn = done.get(s.id);
+    const tags = (dn ? ' <span class="up" title="Quando libera de novo">' + icon('clock') + ' ' + back(dn) + '</span>' : '') + tag(s.quest, 'tag', 'quest', 'quest', 'Exige quest') + (s.edition ? ' <span class="tag">EOD</span>' : '') +
       tag(!u && r.trust === 'low', 'tag', 'warn', 'preço duvidoso', 'Preço duvidoso') +
       tag(ownIn(r), 'own', 'pen', 'preço seu', 'Usa preço digitado por você') + tag(mine().stars[s.id], 'own', 'star', '★', 'Acompanhando');
     let a, b, c, d, main, sub = '', val;
@@ -338,8 +360,8 @@
     }
     const tone = val == null ? '' : val > 0 ? 'up' : 'down';
     const flow = u ? 'fazer ' + fmt(r.use.make) + (r.use.buy ? ', comprar ' + fmt(r.use.buy.unit) : '') : r.ready ? fmt(r.cost) + ' → ' + fmt(r.sale.gross) : 'falta preço';
-    return '<span><span class="mvs">' + arrow(s.id) + '</span><span class="pos">' + (i + 1) + '</span></span>' +
-      '<span class="who">' + cell(item, n, '', s.station ? 0 : s.limit) + '<span><span class="name">' + esc(item.name) + '</span>' +
+    return '<span><span class="mvs">' + arrow(s.id) + '</span><span class="pos">' + (full(s.id) ? '' : i + 1) + '</span></span>' +
+      '<span class="who">' + cell(item, n, '', s.station ? 0 : s.limit, dn && dn.n) + '<span><span class="name">' + esc(item.name) + '</span>' +
       '<span class="sub">' + spot(s) + (u && r.use.dup ? (brief() ? ' + ' : ', junto com o ') + esc(r.out.short || r.out.name) : '') + tags + '</span><span class="sub flow">' + flow + '</span></span></span>' +
       '<span class="ing c-ing n">' + r.parts.map((p) => '<span>' + cell(p.item, p.count, 's') + '<em>' + esc(p.item.short || p.item.name) + '</em></span>').join('') + '</span>' +
       '<span class="n">' + a + '</span><span class="n">' + b + '</span><span class="n quiet c-t">' + c + '</span><span class="n c-x">' + d + '</span>' +
@@ -364,8 +386,8 @@
   }
 
   function paintList(still) {
-    const list = $('list'), ids = order.slice(0, shown);
-    if (openId && order.includes(openId) && !ids.includes(openId)) ids.push(openId);
+    const list = $('list'), todo = order.filter((id) => !full(id)), ids = todo.slice(0, shown).concat(order.filter(full));
+    if (openId && order.includes(openId) && !ids.includes(openId)) ids.splice(Math.min(shown, todo.length), 0, openId);
     const before = new Map();
     for (const [id, li] of rows) before.set(id, li.getBoundingClientRect().top);
     const key = using() ? null : crafts() ? (+state.away ? 'profit' : 'perHour') : state.sort === 'perReset' ? 'perReset' : 'profit';
@@ -388,7 +410,7 @@
         if (li._html && li._v != null && v != null && li._v !== v && li._tab === key) flash(btn, v > li._v);
         li._html = html; li._v = v; li._tab = key;
       }
-      li.className = id === openId ? 'on' : '';
+      li.className = (id === openId ? 'on' : '') + (full(id) ? ' made' : '');
       btn.setAttribute(wide.matches ? 'aria-pressed' : 'aria-expanded', id === openId);
       btn.removeAttribute(wide.matches ? 'aria-expanded' : 'aria-pressed');
       if (titles[id]) {
@@ -414,7 +436,7 @@
     window.scrollTo(0, y);
     // Mantém a linha clicada parada na tela, antes de animar as outras.
     if (anchor && rows.has(anchor.id)) window.scrollBy(0, topOf(rows.get(anchor.id)) - anchor.top);
-    $('more').hidden = order.length <= shown;
+    $('more').hidden = todo.length <= shown;
     if (calm.matches) return;
     for (const [id, li] of rows) {
       const was = before.get(id);
@@ -456,7 +478,7 @@
         (s.station ? ', ' + span(r.hours) : brief() ? '' : ', limite de ' + plural(s.limit, 'troca', 'trocas') + ' por reset') + '</span></div></div>' +
         '<div class="score"><strong></strong><span></span></div>' +
         '<div class="acts">' + (!s.station && s.limit > 1 ? '<span class="step"><button data-step="-1" aria-label="Uma a menos">−</button><output></output><button data-step="1" aria-label="Uma a mais">+</button></span>' : '') +
-        '<button class="btn main" data-done title="Soma o lucro na aba Feitas">' + (brief() ? icon('check') + ' Feita' : 'Marcar como feita') + '</button><button class="btn" data-star></button></div>' +
+        '<button class="btn main" data-done title="Soma o lucro na aba Feitas e marca até liberar de novo">' + (s.station ? (brief() ? icon('clock') + ' Comecei' : 'Marcar que comecei') : brief() ? icon('check') + ' Feita' : 'Marcar como feita') + '</button><button class="btn" data-undone title="Tira a marca e o registro em Feitas">Desmarcar</button><button class="btn" data-star></button></div>' +
         '<div class="cols"><div><h3>Comprar</h3>' + r.parts.map((p, i) => '<div class="buy" data-i="' + i + '"><span data-ic></span><span>' + esc(p.item.name) + '<span class="sub" data-src></span></span>' +
           (p.pay ? field('buy:' + p.item.id, 'Preço de ' + p.item.name) : '<span class="sub">volta no craft</span>') + '<span class="t"><span data-max></span><b data-tot></b></span></div>').join('') +
         (r.tools.length ? (brief() ? '<div class="tools" title="Ferramentas: voltam no fim do craft">' + icon('wrench') + r.tools.map((t) => cell(t.item, 1, 's')).join('') + '</div>'
@@ -487,6 +509,8 @@
 
   function paintNumbersOf(r) {
     const s = r.src, o = mine().overrides, g = (q) => detail.querySelector(q), sale = r.sale;
+    const dn = done.get(s.id), left = Math.max(1, (s.limit || 1) - (dn ? dn.n : 0));
+    times = Math.min(times, left);
     const t = times;
     // resultado
     const box = g('.score'), u = using() && r.use;
@@ -507,7 +531,8 @@
     box.firstChild.textContent = big; box.lastChild.innerHTML = small;
     if (g('.step')) {
       g('output').textContent = plural(t, 'vez', 'vezes');
-      g('[data-step="-1"]').disabled = t <= 1; g('[data-step="1"]').disabled = t >= s.limit;
+      g('[data-step="-1"]').disabled = t <= 1; g('[data-step="1"]').disabled = t >= left;
+      g('.step').hidden = full(s.id);
     }
     const star = mine().stars[s.id];
     g('[data-star]').innerHTML = brief() ? icon('star') : star ? '★ Acompanhando' : '☆ Acompanhar';
@@ -516,6 +541,8 @@
     g('[data-star]').title = 'Avisa quando o lucro mudar bastante, com esta página aberta';
     g('[data-star]').setAttribute('aria-pressed', !!star);
     g('[data-done]').disabled = !r.ready;
+    g('[data-done]').hidden = full(s.id);
+    g('[data-undone]').hidden = !dn;
 
     // compra
     r.parts.forEach((p, i) => {
@@ -562,6 +589,7 @@
 
     // observações
     const notes = [], mv = moves[openId];
+    if (dn && !brief()) notes.push((s.station ? 'Em andamento' : 'Feitas ' + dn.n + ' de ' + s.limit) + (dn.until == null ? '. Esperando a fonte informar o próximo reset.' : '. Libera de novo em ' + back(dn) + '.'));
     if (mv) notes.push((mv.d == null ? 'Entrou na lista' : 'Era ' + (mv.from + 1) + 'º ' + ago(mv.at)) + (mv.why ? '. ' + mv.why : '') + '.');
     if (r.ready) {
       const alt = sale.venue === 'flea' ? r.trader : r.flea;
@@ -749,7 +777,7 @@ document.body.classList.toggle('brief', brief());
     if ('close' in d) closeDetail();
     else if (d.undo) { mark(); const [m, k] = slot(d.undo); delete m[k]; commit(); fillInputs(); paintNumbers(); }
     else if (d.venue) { mark(); if (d.venue === 'auto') delete mine().overrides.venue[openId]; else mine().overrides.venue[openId] = d.venue; commit(); }
-    else if (d.step) { times = Math.min(r.src.limit, Math.max(1, times + +d.step)); paintNumbersOf(r); }
+    else if (d.step) { times = Math.max(1, times + +d.step); paintNumbersOf(r); }
     else if ('star' in d) {
       const st = mine().stars;
       if (st[openId]) delete st[openId];
@@ -757,9 +785,20 @@ document.body.classList.toggle('brief', brief());
       save(); paintNumbers();
     } else if ('done' in d) {
       const s = r.src, it = r.out;
-      mine().log.unshift({ t: Date.now(), item: { id: it.id, name: it.name, bg: it.bg }, count: s.out.count * times, where: s.station ? db.stations[s.station].name : cap(s.trader), cost: r.cost * times, gross: Math.round((r.sale.gross + r.bonus) * times), fee: r.sale.fee * times });
+      const t = Date.now(), log = mine().log;
+      const e2 = { t, id: s.id, runs: times, trader: s.trader, until: s.station ? t + r.hours * HOUR : Calc.resetAfter(t, (db.resets || {})[s.trader] || 0), item: { id: it.id, name: it.name, bg: it.bg }, count: s.out.count * times, where: s.station ? db.stations[s.station].name : cap(s.trader), cost: r.cost * times, gross: Math.round((r.sale.gross + r.bonus) * times), fee: r.sale.fee * times };
+      log.unshift(e2);
       save();
-      toast(it.name + ' registrado em Feitas.', 'Ver', () => { state.tab = 'log'; save(); rebuild(); });
+      done = Calc.doneNow(log, t);
+      const dn = done.get(s.id);
+      if (full(s.id)) openId = null;
+      rebuild();
+      toast(it.name + (full(s.id) ? (dn.until == null ? ': esperando o próximo reset.' : ': libera em ' + back(dn) + '.') : ': ' + dn.n + ' de ' + s.limit + ' feitas.'), 'Desfazer', () => { const i = log.indexOf(e2); if (i >= 0) log.splice(i, 1); save(); rebuild(); });
+    } else if ('undone' in d) {
+      const m = mine(), old = m.log, now = Date.now(), name = r.out.name;
+      m.log = old.filter((x) => x.id !== openId || !Calc.doneNow([x], now).size);
+      save(); rebuild();
+      toast(name + ' desmarcado.', 'Desfazer', () => { m.log = old; save(); rebuild(); });
     }
   });
   function closeDetail() {
@@ -805,6 +844,12 @@ document.body.classList.toggle('brief', brief());
   paintControls();
   switchData();
   setInterval(() => { if (!busy) paintStatus(); }, MIN);
+  setInterval(() => {
+    if (!db || state.tab === 'log' || !done.size) return;
+    const before = JSON.stringify([...done].map(([id, d]) => [id, d.n]));
+    done = Calc.doneNow(mine().log, Date.now());
+    if (JSON.stringify([...done].map(([id, d]) => [id, d.n])) !== before && !typing()) rebuild(); else paintNumbers();
+  }, 30e3);
   setInterval(() => { if (!document.hidden || Object.keys(mine().stars).length) { if (!busy) sync(); } }, PRICE_EVERY);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy && db && Date.now() - (db.syncedAt || 0) > PRICE_EVERY) sync(); });
 })();

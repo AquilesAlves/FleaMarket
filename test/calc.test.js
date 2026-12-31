@@ -128,3 +128,20 @@ test('craft que devolve placa a mais: a placa usada não é gasta e o ganho é a
   assert.equal(r.use.make, 1100);
   assert.equal(r.use.buy, null);
 });
+test('feitas: contam até o reset e liberam depois', () => {
+  const H = 3600e3;
+  const log = [{ id: 'a', t: 0, runs: 1, until: 2 * H }, { id: 'a', t: 1, runs: 2, until: 2 * H }, { id: 'b', t: 0, runs: 1, until: null }, { t: 0 }];
+  let d = C.doneNow(log, H);
+  assert.deepEqual(d.get('a'), { n: 3, until: 2 * H });
+  assert.deepEqual(d.get('b'), { n: 1, until: null });
+  assert.equal(d.size, 2);
+  d = C.doneNow(log, 2 * H);
+  assert.equal(d.has('a'), false);
+  assert.equal(C.doneNow(log, 5 * H + 1).size, 0); // reset desconhecido não prende para sempre
+});
+test('próximo reset: ignora horário que já passou e não estica além do limite', () => {
+  const H = 3600e3;
+  assert.equal(C.resetAfter(10 * H, 9 * H), null);
+  assert.equal(C.resetAfter(10 * H, 12 * H), 12 * H);
+  assert.equal(C.resetAfter(10 * H, 30 * H), 15 * H);
+});

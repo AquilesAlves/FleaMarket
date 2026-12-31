@@ -126,6 +126,7 @@
       names: names.data, quests: quests.data, hideout: places.data,
     });
     mergePrices(db, prices);
+    db.resets = resetsOf(traders.data.traders || traders.data);
     db.loadedAt = Date.now();
     return db;
   }
@@ -145,8 +146,13 @@
     db.pricesAt = res.at;
   }
 
+  const resetsOf = (traders) => Object.fromEntries(Object.values(traders).map((t) => [t.normalizedName, Date.parse(t.resetTime) || 0]));
+
   async function refreshPrices(db, mode) {
-    mergePrices(db, await get(mode + '/prices'));
+    const [prices, traders] = await Promise.all([get(mode + '/prices'), get(mode + '/traders').catch(() => null)]);
+    mergePrices(db, prices);
+    // Sem a hora do reset, os preços continuam valendo.
+    if (traders) db.resets = resetsOf(traders.data.traders || traders.data);
   }
 
   return { loadAll, refreshPrices, week, slim, mergePrices };

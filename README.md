@@ -9,7 +9,7 @@ Baixe a pasta e abra `index.html` com dois cliques. Não precisa instalar nada.
 1. Em **Perfil**, escolha seu nível e o dos mercadores (na tela Trocas) ou o das estações (na tela Crafts).
 2. Em **Trocas** ou **Crafts**, clique em uma linha para ver o que comprar, até quanto pagar e onde vender.
 3. Confira os preços no jogo e digite os que estiverem diferentes. O resultado muda na hora.
-4. Clique em **Marcar como feita** para somar seu lucro real em **Feitas**.
+4. Clique em **Feita** (ou **Comecei**, nos crafts) para somar seu lucro real em **Feitas**. A linha fica apagada até o reset do mercador ou o fim do craft.
 
 A tela abre no modo resumido, com ícones. O botão ao lado do Perfil troca para o modo detalhado, que explica cada número.
 
@@ -39,6 +39,7 @@ A seta verde ou vermelha ao lado da posição mostra quem subiu ou desceu por mu
 - **Preço mais recente** (padrão): menor anúncio da última leitura. Também dá para usar a média de 24h ou o modo cauteloso, que compra pelo maior e vende pelo menor dos dois.
 - **Preço duvidoso**: item com menos de 5 anúncios, longe da média de 24h, com mudança de mais de 30% em 48h ou lido há mais de 12 horas. Conta para o item vendido e para o ingrediente que pesa no custo.
 - **Trocas em cadeia**: considera conseguir um ingrediente por outra troca, só um nível, sem trocas que exigem quest.
+- **Reset dos mercadores**: a hora vem da API, que pode demorar alguns minutos para saber o próximo. Nesse intervalo aparece "aguardando reset".
 - **Crafts**: ferramentas não entram no custo. A skill Crafting reduz o tempo em 0,75% por nível. O combustível do gerador não é contado.
 - **Placas**: coletes feitos no esconderijo são considerados com as placas da montagem padrão. A placa usada no craft volta dentro do colete.
 - A venda para mercador usa o valor informado pela API, sem ajustar pelo seu nível de lealdade.
