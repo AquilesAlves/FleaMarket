@@ -1,5 +1,12 @@
 # Versões
 
+## 2.2.1
+
+- O painel de detalhes abre e fecha deslizando, e a lista se ajusta junto.
+- Corrigido: as linhas piscavam e repetiam a cor de "preço mudou" a cada clique.
+- Trocas feitas e crafts começados ficam no mesmo lugar da lista, só apagados.
+- Barra do topo e filtros sempre com texto, e mais espaço nas laterais.
+
 ## 2.2.0
 
 - Trocas feitas e crafts começados ficam apagados, com ✓ e o tempo que falta para liberar, e descem para o fim da lista.

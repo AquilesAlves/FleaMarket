@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const VERSION = '2.2.0';
+  const VERSION = '2.2.1';
   const KEY = 'flea.state.v1', CACHE = 'flea.cache.v2.';
   const PAGE = 60, MIN = 60e3, HOUR = 3600e3, PRICE_EVERY = 5 * MIN, FULL_EVERY = 3 * HOUR;
   const TRADERS = ['prapor', 'therapist', 'skier', 'peacekeeper', 'mechanic', 'ragman', 'jaeger', 'ref'];
@@ -174,12 +174,11 @@
     $('refresh').disabled = busy;
     s.className = failed ? 'err' : '';
     $('refresh').classList.toggle('spin', busy);
-    if (busy) { s.textContent = brief() && db ? '' : db ? 'Atualizando…' : 'Baixando dados…'; return; }
+    if (busy) { s.textContent = db ? 'Atualizando…' : 'Baixando dados…'; return; }
     if (!db) { s.textContent = 'Sem conexão'; return; }
     const t = Object.values(db.items).filter((i) => i.avg && i.scan).map((i) => i.scan).sort((a, b) => a - b);
     const read = t.length ? ago(t[t.length >> 1]) : '–';
-    if (brief()) s.innerHTML = (failed ? 'Sem conexão ' : '') + icon('clock') + ' ' + read.replace('há ', '');
-    else s.textContent = (failed ? 'Sem conexão. ' : '') + 'Flea lido ' + read;
+    s.textContent = (failed ? 'Sem conexão. ' : '') + 'Flea lido ' + read;
     s.title = 'Metade dos preços foi lida no Flea ' + read + ' ou depois. Cada item mostra a própria idade nos detalhes.';
   }
 
@@ -243,15 +242,11 @@
       const seen = new Set(out.list.filter((r) => full(r.src.id)).map((r) => r.src.station));
       out.list = out.list.filter((r) => r.src.id === openId || full(r.src.id) || (!seen.has(r.src.station) && seen.add(r.src.station)));
     }
-    // Feitas vão para o fim, para o topo mostrar o que ainda dá para fazer.
-    out.list = out.list.filter((r) => !full(r.src.id)).concat(out.list.filter((r) => full(r.src.id)));
-    const firstDone = out.list.find((r) => full(r.src.id));
     if (using()) {
-      const cheap = out.list.find((r) => !full(r.src.id) && r.use && r.use.save != null), only = out.list.find((r) => !full(r.src.id) && r.use && r.use.save == null);
+      const cheap = out.list.find((r) => r.use && r.use.save != null), only = out.list.find((r) => r.use && r.use.save == null);
       if (cheap) out.titles[cheap.src.id] = [brief() ? 'Mais barato fazer' : 'Sai mais barato fazer do que comprar', ''];
       if (only) out.titles[only.src.id] = ['Só fazendo', brief() ? '' : 'Você não consegue comprar no Flea nem direto com seus mercadores.'];
     }
-    if (firstDone) out.titles[firstDone.src.id] = [crafts() ? 'Em andamento' : 'Já feitas', ''];
     out.order = out.list.map((r) => r.src.id);
     return out;
   }
@@ -269,7 +264,7 @@
       const was = new Map(old.order.map((id, i) => [id, i]));
       order.forEach((id, i) => {
         const o = was.get(id);
-        if (o === i || full(id)) return;
+        if (o === i) return;
         moves[id] = { d: o == null ? null : o - i, from: o, why: reason(old.map.get(id), res.get(id)), at: snap.at };
       });
     }
@@ -360,7 +355,7 @@
     }
     const tone = val == null ? '' : val > 0 ? 'up' : 'down';
     const flow = u ? 'fazer ' + fmt(r.use.make) + (r.use.buy ? ', comprar ' + fmt(r.use.buy.unit) : '') : r.ready ? fmt(r.cost) + ' → ' + fmt(r.sale.gross) : 'falta preço';
-    return '<span><span class="mvs">' + arrow(s.id) + '</span><span class="pos">' + (full(s.id) ? '' : i + 1) + '</span></span>' +
+    return '<span><span class="mvs">' + arrow(s.id) + '</span><span class="pos">' + (i + 1) + '</span></span>' +
       '<span class="who">' + cell(item, n, '', s.station ? 0 : s.limit, dn && dn.n) + '<span><span class="name">' + esc(item.name) + '</span>' +
       '<span class="sub">' + spot(s) + (u && r.use.dup ? (brief() ? ' + ' : ', junto com o ') + esc(r.out.short || r.out.name) : '') + tags + '</span><span class="sub flow">' + flow + '</span></span></span>' +
       '<span class="ing c-ing n">' + r.parts.map((p) => '<span>' + cell(p.item, p.count, 's') + '<em>' + esc(p.item.short || p.item.name) + '</em></span>').join('') + '</span>' +
@@ -373,6 +368,19 @@
   const rows = new Map(); // id -> li, reaproveitado para poder animar
   const calm = matchMedia('(prefers-reduced-motion:reduce)');
 
+  // Mexe só nas linhas que mudaram de lugar. Recolocar todas fazia a tela piscar.
+  function arrange(list, want) {
+    const keep = new Set(want);
+    for (const c of [...list.childNodes]) if (!keep.has(c)) c.remove();
+    let cur = list.firstChild;
+    want.forEach((w, i) => {
+      if (w === cur) { cur = cur.nextSibling; return; }
+      if (cur && cur.nextSibling === w && want[i + 1] !== cur) { cur = w.nextSibling; return; }
+      list.insertBefore(w, cur);
+    });
+  }
+  const heads = new Map();
+
   let anchor = null; // { id, top } da linha que não pode sair do lugar
   // Posição na tela sem contar a animação em andamento.
   const topOf = (li) => $('list').getBoundingClientRect().top + li.offsetTop;
@@ -380,14 +388,24 @@
     const li = rows.get(id);
     anchor = li ? { id, top: topOf(li) } : null;
     act();
-    const now = rows.get(id);
-    if (anchor && now) window.scrollBy(0, topOf(now) - anchor.top);
+    const goal = anchor && anchor.top, end = performance.now() + 340;
     anchor = null;
+    if (goal == null) return;
+    // As linhas podem quebrar de outro jeito enquanto o painel desliza.
+    const hold = () => {
+      const now = rows.get(id);
+      if (hold.stop || !now || !now.isConnected) return;
+      const d = topOf(now) - goal;
+      if (Math.abs(d) >= 1) window.scrollBy(0, d);
+      if (performance.now() < end) requestAnimationFrame(hold);
+    };
+    hold();
+    addEventListener('wheel', () => { hold.stop = true; }, { once: true, passive: true });
   }
 
   function paintList(still) {
-    const list = $('list'), todo = order.filter((id) => !full(id)), ids = todo.slice(0, shown).concat(order.filter(full));
-    if (openId && order.includes(openId) && !ids.includes(openId)) ids.splice(Math.min(shown, todo.length), 0, openId);
+    const list = $('list'), ids = order.slice(0, shown);
+    if (openId && order.includes(openId) && !ids.includes(openId)) ids.push(openId);
     const before = new Map();
     for (const [id, li] of rows) before.set(id, li.getBoundingClientRect().top);
     const key = using() ? null : crafts() ? (+state.away ? 'profit' : 'perHour') : state.sort === 'perReset' ? 'perReset' : 'profit';
@@ -414,10 +432,14 @@
       btn.setAttribute(wide.matches ? 'aria-pressed' : 'aria-expanded', id === openId);
       btn.removeAttribute(wide.matches ? 'aria-expanded' : 'aria-pressed');
       if (titles[id]) {
-        const t = document.createElement('li');
-        t.className = 'title';
-        t.innerHTML = titles[id][0] + (titles[id][1] ? '<small>' + titles[id][1] + '</small>' : '');
-        want.push(t);
+        const html = titles[id][0] + (titles[id][1] ? '<small>' + titles[id][1] + '</small>' : '');
+        if (!heads.has(html)) {
+          const t = document.createElement('li');
+          t.className = 'title';
+          t.innerHTML = html;
+          heads.set(html, t);
+        }
+        want.push(heads.get(html));
       }
       want.push(li);
     });
@@ -431,12 +453,10 @@
         : 'Nada passa nesses filtros. Tente desligar algum deles.';
       want.push(e);
     }
-    const y = window.scrollY;
-    list.replaceChildren(...want);
-    window.scrollTo(0, y);
+    arrange(list, want);
     // Mantém a linha clicada parada na tela, antes de animar as outras.
     if (anchor && rows.has(anchor.id)) window.scrollBy(0, topOf(rows.get(anchor.id)) - anchor.top);
-    $('more').hidden = todo.length <= shown;
+    $('more').hidden = order.length <= shown;
     if (calm.matches) return;
     for (const [id, li] of rows) {
       const was = before.get(id);
@@ -445,11 +465,9 @@
       if (Math.abs(dy) > 2 && Math.abs(dy) < 3000) li.animate([{ transform: 'translateY(' + dy + 'px)' }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' });
     }
   }
+  // Animação avulsa: toca uma vez e não repete quando a linha é redesenhada.
   function flash(el, up) {
-    const c = up ? 'flash-up' : 'flash-down';
-    el.classList.remove('flash-up', 'flash-down');
-    void el.offsetWidth;
-    el.classList.add(c);
+    if (!calm.matches) el.animate([{ backgroundColor: up ? '#66d58b4d' : '#ff7d6b4d' }, { backgroundColor: '#0000' }], { duration: 1100, easing: 'ease-out' });
   }
 
   // ---------- detalhes ----------
@@ -462,12 +480,28 @@
   const field = (attr, label) => '<span class="in"><button class="undo" data-undo="' + attr + '" title="Voltar ao preço de mercado" aria-label="Voltar ao preço de mercado: ' + esc(label) + '" hidden>↺</button>' +
     '<input class="money" data-f="' + attr + '" aria-label="' + esc(label) + '" inputmode="decimal" autocomplete="off"></span>';
 
+  function grow(el, from, to) {
+    el.style.overflow = 'hidden';
+    const a = el.animate([{ height: from + 'px', opacity: from ? 1 : 0 }, { height: to + 'px', opacity: to ? 1 : 0 }], { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)', fill: to ? 'none' : 'forwards' });
+    a.onfinish = () => { el.style.overflow = ''; };
+    return a;
+  }
+  // Fecha deslizando: o conteúdo só sai da página no fim da animação.
+  function leave(el) {
+    if (!el) return;
+    el.inert = true;
+    if (!wide.matches && !calm.matches) grow(el, el.offsetHeight, 0);
+    setTimeout(() => el.remove(), calm.matches ? 0 : 300);
+  }
+
   function paintDetail() {
     const r = res.get(openId);
-    if (!r) { if (detail) detail.remove(); detail = null; $('side').innerHTML = ''; return; }
+    if (!r) { leave(detail); detail = null; return; }
     const stamp = openId + state.tab + state.craftView + state.lang + state.brief;
     if (!detail || detail._stamp !== stamp) {
-      if (detail) detail.remove();
+      const swap = wide.matches && detail;
+      if (swap) detail.remove(); else leave(detail);
+      if (wide.matches) $('side').replaceChildren();
       times = 1;
       detail = document.createElement('div');
       detail.className = 'detail';
@@ -493,7 +527,10 @@
       loadWeek(r.out);
     }
     const home = wide.matches ? $('side') : rows.get(openId);
-    if (home && detail.parentNode !== home) home.appendChild(detail);
+    if (home && detail.parentNode !== home) {
+      home.appendChild(detail);
+      if (!wide.matches && !calm.matches) grow(detail, 0, detail.offsetHeight);
+    }
     paintNumbersOf(r);
   }
 
@@ -695,7 +732,7 @@
   function paintControls() {
     const p = mine().profile, view = state.tab === 'trades' ? 'trades' : state.craftView, log = state.tab === 'log';
     press('tab', state.tab); press('sort', state.sort); press('craftView', state.craftView);
-    if (log) $('work').className = 'solo';
+    if (log) $('work').className = 'solo log';
     document.querySelector('.bar').hidden = log;
     $('sort').hidden = view !== 'trades'; $('craftView').hidden = view === 'trades';
     $('awayWrap').hidden = view !== 'sell'; $('kinds').hidden = view !== 'use';
@@ -709,7 +746,7 @@
     for (const k of ['mode', 'priceMode', 'lang']) $(k).value = state[k];
     $('modeHelp').textContent = HELP[state.priceMode];
 document.body.classList.toggle('brief', brief());
-    const lab = (id, ic, txt) => { $(id).innerHTML = icon(ic) + (brief() ? '' : ' ' + txt); $(id).title = txt; $(id).setAttribute('aria-label', txt); };
+    const lab = (id, ic, txt) => { $(id).innerHTML = icon(ic) + ' ' + txt; };
     lab('refresh', 'refresh', 'Atualizar'); lab('profileBtn', 'user', 'Perfil');
     lab('dense', 'text', brief() ? 'Detalhado' : 'Resumido');
     // Cada tela mostra só o que ela usa.
@@ -791,7 +828,6 @@ document.body.classList.toggle('brief', brief());
       save();
       done = Calc.doneNow(log, t);
       const dn = done.get(s.id);
-      if (full(s.id)) openId = null;
       rebuild();
       toast(it.name + (full(s.id) ? (dn.until == null ? ': esperando o próximo reset.' : ': libera em ' + back(dn) + '.') : ': ' + dn.n + ' de ' + s.limit + ' feitas.'), 'Desfazer', () => { const i = log.indexOf(e2); if (i >= 0) log.splice(i, 1); save(); rebuild(); });
     } else if ('undone' in d) {
