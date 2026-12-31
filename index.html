@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0f100e">
+<meta name="description" content="Ranking das trocas mais lucrativas de Escape from Tarkov, com preços do Flea Market.">
+<title>Trocas do Tarkov por lucro</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23181a16'/%3E%3Cpath d='M3 6h8M8.5 3.5 11 6 8.5 8.5M13 10.5H5M7.5 8 5 10.5 7.5 13' stroke='%23cdae6b' stroke-width='1.5' fill='none'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <h1>Trocas por lucro</h1>
+  <div class="seg" id="mode" role="group" aria-label="Modo de jogo">
+    <button data-v="regular">PvP</button><button data-v="pve">PvE</button>
+  </div>
+  <p id="status" role="status"></p>
+  <button id="refresh" class="btn">Atualizar</button>
+</header>
+
+<div class="layout">
+  <aside>
+    <details id="setup" open>
+      <summary>Meu perfil e filtros</summary>
+      <section>
+        <h2>Meus mercadores</h2>
+        <div id="traders" class="traders"></div>
+      </section>
+      <section class="fields">
+        <h2>Meu personagem</h2>
+        <label>Nível <input id="level" type="number" min="1" max="79" inputmode="numeric"></label>
+        <label>Intelligence Center
+          <select id="intel"><option value="0">Não tenho</option><option value="1">Nível 1</option><option value="2">Nível 2</option><option value="3">Nível 3 (taxa menor)</option></select></label>
+        <label id="hideoutWrap">Skill Hideout Management <input id="hideout" type="number" min="0" max="51" inputmode="numeric"></label>
+        <label>Dinheiro para investir <input id="budget" type="text" inputmode="text" placeholder="sem limite" autocomplete="off"></label>
+      </section>
+      <section class="fields">
+        <h2>Preço usado</h2>
+        <label class="wide"><span class="sr">Preço usado</span>
+          <select id="priceMode">
+            <option value="safe">Cauteloso (recomendado)</option>
+            <option value="avg">Média de 24h</option>
+            <option value="low">Menor anúncio visto</option>
+          </select></label>
+        <p id="modeHelp" class="help"></p>
+      </section>
+      <section class="checks">
+        <h2>Mostrar</h2>
+        <label><input type="checkbox" id="onlyProfit"> Só as que dão lucro</label>
+        <label><input type="checkbox" id="hideQuest"> Esconder as que exigem quest</label>
+        <label><input type="checkbox" id="hideLow"> Esconder preço duvidoso</label>
+      </section>
+      <section class="fields">
+        <label>Nome dos itens
+          <select id="lang"><option value="en">Inglês</option><option value="pt">Português</option></select></label>
+      </section>
+    </details>
+  </aside>
+
+  <main>
+    <div class="bar">
+      <input id="search" type="search" placeholder="Buscar item ou ingrediente" aria-label="Buscar item ou ingrediente">
+      <div class="seg" id="sort" role="group" aria-label="Ordenar por">
+        <button data-v="profit">Lucro</button><button data-v="roi">Retorno</button><button data-v="perReset">Lucro por reset</button>
+      </div>
+    </div>
+    <p id="count"></p>
+    <div class="head" aria-hidden="true">
+      <span></span><span>Troca</span><span class="c-ing">Ingredientes</span><span>Custo</span><span>Venda</span><span>Taxa</span><span>Lucro</span><span>Retorno</span>
+    </div>
+    <ol id="list"></ol>
+    <button id="more" class="btn" hidden>Mostrar mais</button>
+    <footer>
+      Preços e trocas: <a href="https://tarkov.dev" target="_blank" rel="noopener">tarkov.dev</a>. Confira no jogo antes de comprar.
+      <a href="CHANGELOG.md">Versão <span id="version"></span></a>
+    </footer>
+  </main>
+</div>
+<script src="js/calc.js"></script>
+<script src="js/api.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
