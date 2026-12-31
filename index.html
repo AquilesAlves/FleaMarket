@@ -17,17 +17,18 @@
     <button data-v="trades">Trocas</button><button data-v="crafts">Crafts</button><button data-v="log">Feitas</button>
   </nav>
   <p id="status" role="status"></p>
-  <button id="refresh" class="btn">Atualizar</button>
+  <button id="refresh" class="btn"></button>
+  <button id="dense" class="btn"></button>
   <button id="profileBtn" class="btn" aria-expanded="false" aria-controls="profile"></button>
 </header>
 
 <section id="profile" aria-label="Meu perfil" hidden>
-  <div>
+  <div data-on="trades">
     <h2>Mercadores</h2>
     <div id="traders" class="levels"></div>
   </div>
-  <div>
-    <h2>Esconderijo</h2>
+  <div data-on="crafts">
+    <h2>Estações</h2>
     <div id="stations" class="levels"></div>
   </div>
   <div class="fields">
@@ -36,7 +37,7 @@
     <label>Intelligence Center
       <select id="intel"><option value="0">Não tenho</option><option value="1">Nível 1</option><option value="2">Nível 2</option><option value="3">Nível 3</option></select></label>
     <label id="hideoutWrap">Skill Hideout Management <input id="hideout" type="number" min="0" max="51" inputmode="numeric"></label>
-    <label>Skill Crafting <input id="crafting" type="number" min="0" max="51" inputmode="numeric"></label>
+    <label data-on="crafts">Skill Crafting <input id="crafting" type="number" min="0" max="51" inputmode="numeric"></label>
   </div>
   <div class="fields">
     <h2>Preços</h2>
@@ -51,7 +52,7 @@
 <div id="work">
   <main>
     <div class="bar">
-      <input id="search" type="search" placeholder="Buscar item ou ingrediente" aria-label="Buscar item ou ingrediente">
+      <input id="search" type="search" placeholder="Buscar item" aria-label="Buscar item ou ingrediente">
       <div class="seg" id="craftView" role="group" aria-label="Objetivo do craft"><button data-v="sell">Para vender</button><button data-v="use">Para usar</button></div>
       <div class="seg" id="sort" role="group" aria-label="Ordenar por"><button data-v="profit">Lucro</button><button data-v="roi">Retorno</button><button data-v="perReset">Por reset</button></div>
       <label class="pick" id="awayWrap">Volto em
@@ -73,7 +74,7 @@
     <div class="head" id="head" aria-hidden="true"></div>
     <ol id="list"></ol>
     <button id="more" class="btn" hidden>Mostrar mais</button>
-    <footer>Preços: <a href="https://tarkov.dev" target="_blank" rel="noopener">tarkov.dev</a>. Confira no jogo antes de comprar. <a href="CHANGELOG.md">Versão <span id="version"></span></a></footer>
+    <footer><span class="long">Preços: </span><a href="https://tarkov.dev" target="_blank" rel="noopener">tarkov.dev</a><span class="long">. Confira no jogo antes de comprar.</span> <a href="CHANGELOG.md"><span class="long">Versão </span><span id="version"></span></a></footer>
   </main>
   <aside id="side" aria-label="Detalhes"></aside>
 </div>

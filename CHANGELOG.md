@@ -1,5 +1,12 @@
 # Versões
 
+## 2.1.0
+
+- Modo **resumido** (padrão), com ícones no lugar de textos, e modo **detalhado**. O botão fica ao lado do Perfil. Passe o mouse em um ícone para ver o nome.
+- O Perfil mostra só o que a tela aberta usa: mercadores em Trocas, estações em Crafts.
+- Intelligence Center aparece uma vez só e vale para a taxa e para os crafts.
+- Corrigido: a lista pulava ao abrir um item com a página rolada.
+
 ## 2.0.1
 
 - Os detalhes só abrem ao clicar em uma linha e fecham no ×, com Esc ou clicando de novo na linha.

@@ -6,10 +6,12 @@ Trocas (barters) e crafts mais lucrativos de Escape from Tarkov, com preços do 
 
 Baixe a pasta e abra `index.html` com dois cliques. Não precisa instalar nada.
 
-1. Em **Perfil**, escolha o nível dos mercadores, das estações do esconderijo e o seu.
+1. Em **Perfil**, escolha seu nível e o dos mercadores (na tela Trocas) ou o das estações (na tela Crafts).
 2. Em **Trocas** ou **Crafts**, clique em uma linha para ver o que comprar, até quanto pagar e onde vender.
 3. Confira os preços no jogo e digite os que estiverem diferentes. O resultado muda na hora.
 4. Clique em **Marcar como feita** para somar seu lucro real em **Feitas**.
+
+A tela abre no modo resumido, com ícones. O botão ao lado do Perfil troca para o modo detalhado, que explica cada número.
 
 Tudo fica salvo no seu navegador. Limpar os dados do navegador apaga esses valores.
 

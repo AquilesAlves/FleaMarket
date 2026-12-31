@@ -46,6 +46,21 @@ h1{font:700 25px/1 var(--big)}
 .btn.main:hover{background:#f0cc7c}
 .link{background:none;border:0;padding:0;color:var(--gold);text-decoration:underline;text-underline-offset:3px}
 
+/* ícones e modo resumido */
+.i{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-4px;flex:none}
+.sub .i{width:16px;height:16px;vertical-align:-3px}
+.face{width:20px;height:20px;border-radius:3px;object-fit:cover;vertical-align:-5px}
+.brief .long,.brief .help{display:none}
+.chips span{display:flex;align-items:center;gap:6px}
+.chips em{font-style:normal}
+.brief .chips em{display:none}
+.brief .chips span{padding:7px 11px}
+.lit .i{fill:currentColor;color:var(--gold)}
+.own .i{color:var(--gold)}
+.spin .i{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.tools{display:flex;align-items:center;gap:8px;margin-top:14px;color:var(--muted)}
+
 /* perfil */
 #profile{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:20px 36px;padding:18px 24px 22px;background:var(--panel);border-bottom:1px solid var(--line);animation:drop .25s var(--ease)}
 h2{font:600 19px/1.2 var(--big);margin-bottom:10px}
@@ -79,7 +94,7 @@ main{container:list/inline-size;padding:18px 24px 40px;min-width:0}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chips label{position:relative;cursor:pointer}
 .chips input{position:absolute;opacity:0;inset:0}
-.chips span{display:block;border:1px solid var(--line2);border-radius:20px;padding:5px 13px;color:var(--muted);transition:all .15s}
+.chips span{border:1px solid var(--line2);border-radius:20px;padding:5px 13px;color:var(--muted);transition:all .15s}
 .chips label:hover span{color:var(--text);border-color:var(--muted)}
 .chips input:checked+span{border-color:var(--gold);color:var(--gold);background:#e0b8621a}
 .chips input:focus-visible+span{outline:2px solid var(--gold);outline-offset:2px}
@@ -197,7 +212,6 @@ footer a:last-child{margin-left:12px;color:var(--muted)}
   .score{margin-top:10px;padding-right:64px}
   .close{right:24px;top:28px}
 }
-@media (max-width:900px){#profileBtn span{display:none}}
 @media (max-width:760px){
   .top{padding:10px 16px 0;gap:8px 12px}
   h1{flex:1;font-size:21px;white-space:nowrap}
